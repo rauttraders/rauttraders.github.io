@@ -2,7 +2,6 @@ import { Hono } from 'hono'
 import {
   countUnread,
   deleteContact,
-  hitContact,
   insertContact,
   listContacts,
   markRead,
@@ -11,29 +10,17 @@ import {
 import type { AppEnv } from '../env'
 import { audit } from '../db/audit'
 import { HttpError } from '../lib/http'
-import { KB, maxBody } from '../middleware/limits'
-import { clientIp, requireAdmin } from '../middleware/security'
-import { sha256Hex } from '../lib/crypto'
+import { KB, maxBody, rateLimit } from '../middleware/limits'
+import { requireAdmin } from '../middleware/security'
 
 // ── Public: submit a contact message ──────────────────────────────────────────
-// 5 submissions per visitor per hour; 100 site-wide per hour.
-const CONTACTS_PER_VISITOR_PER_HOUR = 5
-const CONTACTS_SITE_WIDE_PER_HOUR = 100
+// Rate-limited per visitor via Cloudflare Workers binding (5/min, zero D1 writes).
 
 export const publicContactRoutes = new Hono<AppEnv>()
 
-publicContactRoutes.post('/contact', maxBody(8 * KB), async (c) => {
+publicContactRoutes.post('/contact', rateLimit((e) => e.CONTACT_LIMITER), maxBody(8 * KB), async (c) => {
   if (!(c.req.header('Content-Type') ?? '').includes('application/json'))
     throw new HttpError(415, 'JSON required')
-
-  const ip = clientIp(c)
-  const ipKey = `contact:${(await sha256Hex(ip)).slice(0, 24)}`
-  const siteKey = 'contact:all'
-
-  if ((await hitContact(c.env.DB, ipKey, 3_600_000)) > CONTACTS_PER_VISITOR_PER_HOUR)
-    throw new HttpError(429, 'Too many messages from this device. Please try again later.')
-  if ((await hitContact(c.env.DB, siteKey, 3_600_000)) > CONTACTS_SITE_WIDE_PER_HOUR)
-    throw new HttpError(429, 'We are receiving a lot of messages right now. Please try again shortly.')
 
   const b = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
   if (!b || typeof b !== 'object') throw new HttpError(400, 'Invalid JSON')

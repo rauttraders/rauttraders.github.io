@@ -224,12 +224,26 @@ function PreferencesCard() {
   )
 }
 
+function readLastBackup(): string | null {
+  try {
+    const raw = localStorage.getItem('rt-last-backup')
+    if (!raw || Number.isNaN(Date.parse(raw))) return null
+    return raw
+  } catch {
+    return null
+  }
+}
+
 function DataCard() {
   const confirm = useConfirm()
   const { exportJson, importJson } = useStore()
   const toast = useToast()
   const { logout } = useAuth()
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  const [lastBackup, setLastBackup] = useState<string | null>(readLastBackup)
+
+  const backupAgeDays = lastBackup ? Math.floor((Date.now() - Date.parse(lastBackup)) / 86_400_000) : null
+  const backupStale = backupAgeDays === null || backupAgeDays >= 14
 
   const download = async () => {
     try {
@@ -239,6 +253,9 @@ function DataCard() {
       a.download = `raut-traders-backup-${new Date().toISOString().slice(0, 10)}.json`
       a.click()
       URL.revokeObjectURL(url)
+      const nowIso = new Date().toISOString()
+      try { localStorage.setItem('rt-last-backup', nowIso) } catch { /* ignore */ }
+      setLastBackup(nowIso)
       setMsg({ ok: true, text: 'Backup downloaded.' })
       toast.success('Backup downloaded')
     } catch (e) {
@@ -262,7 +279,13 @@ function DataCard() {
   return (
     <Card>
       <PanelHeader icon={Download} title="Backup & session" subtitle="Your data lives on the server; keep a copy of it too" />
-      <p className="mb-4 mt-0 text-[13px] text-muted">A backup has your products, brands, slides, orders and site text (not your password). The server also keeps a daily safety copy in its data folder.</p>
+      <p className="mb-3 mt-0 text-[13px] text-muted">A backup has your products, brands, slides, orders and site text (not your password).</p>
+      <p className={`mb-4 mt-0 text-[12.5px] font-semibold ${backupStale ? 'text-[#8a5a00] dark:text-[#f0c56b]' : 'text-[#1c6b3c] dark:text-[#7fd6a1]'}`}>
+        Last backup downloaded:{' '}
+        {lastBackup
+          ? `${new Date(lastBackup).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })}${backupAgeDays && backupAgeDays >= 14 ? ` (${backupAgeDays} days ago — download a fresh copy)` : ''}`
+          : 'Never on this browser — download one now'}
+      </p>
       <div className="flex flex-wrap items-center gap-3">
         <button type="button" className={btnPrimary} onClick={() => void download()}>Download backup <span aria-hidden className="h-4 w-px shrink-0 bg-white/40" /> <Download size={15} aria-hidden /></button>
         <label className={btnSoft}>

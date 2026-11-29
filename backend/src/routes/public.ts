@@ -16,17 +16,36 @@ publicRoutes.get('/health', (c) => c.json({ ok: true }))
 
 /** The storefront's data. Cached at the edge for 30 s so a busy day costs one database read, not one per visitor. */
 export const publicCacheKey = (url: string) => new Request(new URL('/api/public', url).toString(), { method: 'GET' })
+export const publicStaleCacheKey = (url: string) => new Request(new URL('/api/public?stale=1', url).toString(), { method: 'GET' })
 
 publicRoutes.get('/public', async (c) => {
   const key = publicCacheKey(c.req.url)
+  const staleKey = publicStaleCacheKey(c.req.url)
   const cached = await caches.default.match(key)
   if (cached) return cached
-  const catalogue = await readCatalogue(c.env.DB, true)
-  const res = c.json(catalogue)
-  if (!catalogue.seeded) return res // a brand-new, still empty shop must never be cached (it is about to be seeded)
-  res.headers.set('Cache-Control', 'public, max-age=0, s-maxage=30')
-  c.executionCtx.waitUntil(caches.default.put(key, res.clone()))
-  return res
+  try {
+    const catalogue = await readCatalogue(c.env.DB, true)
+    const res = c.json(catalogue)
+    if (!catalogue.seeded) return res // a brand-new, still empty shop must never be cached (it is about to be seeded)
+    res.headers.set('Cache-Control', 'public, max-age=0, s-maxage=30')
+    c.executionCtx.waitUntil(caches.default.put(key, res.clone()))
+    // Keep a long-lived fallback copy (24 h) to keep the storefront browsing alive during a D1 outage/quota pause.
+    const staleCopy = new Response(JSON.stringify(catalogue), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=86400' },
+    })
+    c.executionCtx.waitUntil(caches.default.put(staleKey, staleCopy))
+    return res
+  } catch (err) {
+    const stale = await caches.default.match(staleKey)
+    if (stale) {
+      const headers = new Headers(stale.headers)
+      headers.set('Cache-Control', 'no-store')
+      headers.set('X-Served-Stale', '1')
+      return new Response(stale.body, { status: 200, headers })
+    }
+    throw err
+  }
 })
 
 const requireJson = (c: { req: { header: (n: string) => string | undefined } }) => {
@@ -51,13 +70,10 @@ publicRoutes.post('/bootstrap', maxBody(4 * MB), async (c) => {
   return c.json({ ok: true })
 })
 
-/** Orders per visitor per hour, and across the whole site per hour (a botnet of many addresses cannot fill the database). */
-const ORDERS_PER_VISITOR_PER_HOUR = 15
-const ORDERS_SITE_WIDE_PER_HOUR = 300
-
 /**
- * Place an order. The browser sends ONLY product ids and quantities; the server prices them from its own catalogue.
- * No name, phone or address is accepted or stored. The visitor's address is only ever stored as a one-way hash.
+ * Place an order. The browser sends product ids, quantities, and optional customer delivery info;
+ * the server re-prices items from its own catalogue.
+ * Rate-limited with Cloudflare's in-memory Workers limiter bindings (zero D1 writes).
  */
 publicRoutes.post('/orders', maxBody(32 * KB), async (c) => {
   requireJson(c)
@@ -77,19 +93,34 @@ publicRoutes.post('/orders', maxBody(32 * KB), async (c) => {
     if (prior) {
       if (prior.fingerprint !== fingerprint) throw new HttpError(422, 'That order key was already used for a different order.')
       c.header('Idempotent-Replayed', 'true')
-      return c.json({ id: prior.id, total: prior.total, createdAt: prior.createdAt }, 200)
+      return c.json({ id: prior.id, total: prior.total, createdAt: prior.createdAt, items: prior.items }, 200)
     }
   }
 
-  if ((await hit(c.env.DB, await visitorKey('order', clientIp(c)), 3600_000)) > ORDERS_PER_VISITOR_PER_HOUR) throw new HttpError(429, 'Too many orders from this device. Please try again later.')
-  if ((await hit(c.env.DB, 'order:all', 3600_000)) > ORDERS_SITE_WIDE_PER_HOUR) throw new HttpError(429, 'We are receiving a lot of orders right now. Please try again in a little while, or message us on WhatsApp.')
+  // Enforce per-visitor and site-wide order limits using Workers rate-limit bindings (after idempotency replay check).
+  const ip = clientIp(c)
+  if (c.env.ORDER_LIMITER) {
+    const { success } = await c.env.ORDER_LIMITER.limit({ key: ip })
+    if (!success) {
+      c.header('Retry-After', '30')
+      throw new HttpError(429, 'Too many orders from this device. Please try again in a moment.')
+    }
+  }
+  if (c.env.ORDER_SITE_LIMITER) {
+    const { success } = await c.env.ORDER_SITE_LIMITER.limit({ key: 'site' })
+    if (!success) {
+      c.header('Retry-After', '30')
+      throw new HttpError(429, 'We are receiving a lot of orders right now. Please try again in a little while, or message us on WhatsApp.')
+    }
+  }
+
   const placed = await placeOrder(c.env.DB, lines, idem, customer)
   if (placed.replayed) {
     if (idem && placed.replayed.fingerprint !== idem.fingerprint) throw new HttpError(422, 'That order key was already used for a different order.')
     c.header('Idempotent-Replayed', 'true')
-    return c.json({ id: placed.id, total: placed.total, createdAt: placed.createdAt }, 200)
+    return c.json({ id: placed.id, total: placed.total, createdAt: placed.createdAt, items: placed.items }, 200)
   }
-  return c.json({ id: placed.id, total: placed.total, createdAt: placed.createdAt }, 201)
+  return c.json({ id: placed.id, total: placed.total, createdAt: placed.createdAt, items: placed.items }, 201)
 })
 
 /** Images stored in the database. Immutable (the id is the SHA-256 of the bytes), so browsers and the edge cache them forever. */

@@ -103,32 +103,22 @@ export async function deleteContact(db: D1Database, id: number): Promise<void> {
 
 // ── Rate limiting (mirrors db/limits.ts pattern) ──────────────────────────────
 
-/** Increment hit counter for a key; return the new count. */
+/** Increment hit counter for a key in a single atomic upsert query; return the new count. */
 export async function hitContact(
   db: D1Database,
   key: string,
   windowMs: number,
 ): Promise<number> {
   const now = Date.now()
-  const row = await db
-    .prepare(`SELECT hits, window_start FROM contact_limits WHERE key = ?`)
-    .bind(key)
-    .first<{ hits: number; window_start: number }>()
-
-  if (!row || now - row.window_start > windowMs) {
-    await db
-      .prepare(
-        `INSERT INTO contact_limits (key, hits, window_start) VALUES (?, 1, ?)
-         ON CONFLICT(key) DO UPDATE SET hits = 1, window_start = excluded.window_start`,
-      )
-      .bind(key, now)
-      .run()
-    return 1
-  }
-  const next = row.hits + 1
-  await db
-    .prepare(`UPDATE contact_limits SET hits = ? WHERE key = ?`)
-    .bind(next, key)
-    .run()
-  return next
+  const r = await db
+    .prepare(
+      `INSERT INTO contact_limits (key, hits, window_start) VALUES (?1, 1, ?2)
+       ON CONFLICT(key) DO UPDATE SET
+         hits = CASE WHEN ?2 - window_start > ?3 THEN 1 ELSE hits + 1 END,
+         window_start = CASE WHEN ?2 - window_start > ?3 THEN ?2 ELSE window_start END
+       RETURNING hits`,
+    )
+    .bind(key, now, windowMs)
+    .first<{ hits: number }>()
+  return r?.hits ?? 1
 }

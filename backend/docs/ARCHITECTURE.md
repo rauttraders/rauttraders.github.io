@@ -11,7 +11,7 @@ Revision 5 — **website on GitHub Pages, API on Cloudflare.** Replaces the earl
 | Cross-site access | The site and API are different origins, so the API sends **CORS** headers for an exact allow-list (`ALLOWED_ORIGINS`), never `*` |
 | Database | **D1 (SQLite)** — the only store: catalogue, settings, **images (BLOBs)**, orders, admin login, sessions, rate-limit counters |
 | Admin sign-in | **Username + password stored in the database** (salted PBKDF2 + server pepper). The session is a **random token sent in an `Authorization: Bearer` header — no cookies at all** (browsers block cross-site cookies, Safari especially) |
-| Shoppers | **No accounts, no login, no personal data.** They add items → "My order" → send on WhatsApp. The server only records *what* was ordered and the total |
+| Shoppers | **No accounts, no login.** They add items → "My order" → send on WhatsApp. The server records what was ordered, the server-priced total, and optional customer contact details (name, phone, email — added in `0004_order_customer.sql`) |
 | Images | In the database, served at `<API>/uploads/<sha256>`; max 1.5 MB each |
 | Google Drive / Firebase | **Not used** |
 
@@ -48,7 +48,7 @@ Separate, versioned migrations (`wrangler d1 migrations apply`); the Worker neve
 | Orders | `orders` (`RT-1001`…, `total`, `sample`), `order_items` (name/brand/size/price **snapshot** at order time), `counters` (race-free numbering) |
 | Admin | `admins` (username, `password_hash`, `must_change`, profile), `sessions` (only the **SHA-256 of the cookie token** is stored), `login_attempts`, `order_limits`, `audit_log` |
 
-There are **no customer columns anywhere.** Image columns hold a *reference string*: `/uploads/<id>`, `asset:<key>` (a picture bundled with the website) or a URL.
+Orders include optional `customer_name`, `customer_phone`, `customer_email` columns (added in `0004_order_customer.sql`). Image columns hold a *reference string*: `/uploads/<id>`, `asset:<key>` (a picture bundled with the website) or a URL.
 
 Writes that touch many rows use one statement per table with `json_each(?)`, so the number of database calls per request stays tiny (the free plan allows ~50 per request) and each save is one atomic batch.
 
@@ -103,11 +103,11 @@ Beyond that the paid Workers plan is ~$5/month with no code changes.
 | Area | Control | Status |
 |---|---|---|
 | **Lockout** | 3-layer lockout (see §4); lock lifts after 15 min; success resets the visitor counter; password-change guesses locked after 5 | tested |
-| **Rate limiting** | Cloudflare limiter: 120 API calls/min, 10 sign-ins/min, 300 image downloads/min per address (no DB writes); orders: 15/hour per visitor + **300/hour site-wide**; bootstrap 5/hour. Visitor addresses are stored only as hashes | tested |
+| **Rate limiting** | Cloudflare limiter bindings: 120 API calls/min, 10 sign-ins/min, 300 image downloads/min, **5 orders/min**, **5 contacts/min** per address + 600 orders/min site-wide ceiling (no DB writes); bootstrap 5/hour | tested |
 | **Input validation** | Strict, with clear 400/413 errors (nothing is silently cut or changed): ids `[A-Za-z0-9._:-]`, prices 0–10 000 000, text lengths and control characters, max 1000 products / 200 categories / 500 brands / 20 slides, settings ≤ 200 KB, duplicate ids refused, whole-number quantities 1–999, ≤ 60 order lines, JSON-only with 415/400 on anything else, wrong types (objects/arrays instead of text) → 4xx never 500 | tested |
 | **Request size** | Orders ≤ 32 KB, sign-in/password ≤ 8 KB, profile ≤ 4 MB, other admin ≤ 25 MB, public bootstrap ≤ 4 MB — refused before reading | tested |
 | **Pictures** | PNG/JPEG/WebP/GIF only (no SVG), ≤ 1.5 MB, real file signature checked (a renamed text file is refused), links limited to `https:`/`http:`/`/uploads/`/bundled assets — `javascript:` and `data:text/html` refused; stored by hash; served `immutable` + `nosniff` + sandbox CSP | tested |
-| **Orders** | Prices from the database only; no personal data accepted or stored; unique gap-free numbers under concurrency (25 simultaneous orders tested) | tested |
+| **Orders** | Prices from the database only; optional customer contact details stored safely (`customer_name`, `customer_phone`, `customer_email`); unique gap-free numbers under concurrency (25 simultaneous orders tested) | tested |
 | **Sessions** | 256-bit random token in a header (no cookies), only its hash stored; 7-day expiry (tested by ageing a session); logout kills it server-side; password change signs out other devices; forged / malformed / wrong-scheme tokens → 401 | tested |
 | **CORS / cross-site** | exact allow-list, pre-flight only for our site, never `*`, never credentials, `Vary: Origin`, foreign `Origin` on a write or sign-in → 403, no endpoint ever sets a cookie | tested |
 | **SQL injection** | bound parameters only; hostile ids/usernames tested | tested |

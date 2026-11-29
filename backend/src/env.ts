@@ -8,6 +8,9 @@ export interface Env {
   GLOBAL_LIMITER?: RateLimit
   LOGIN_LIMITER?: RateLimit
   UPLOADS_LIMITER?: RateLimit
+  ORDER_LIMITER?: RateLimit
+  ORDER_SITE_LIMITER?: RateLimit
+  CONTACT_LIMITER?: RateLimit
   /** Secrets: only used to create the very first admin when the admins table is empty. */
   ADMIN_USER?: string
   ADMIN_PASSWORD?: string

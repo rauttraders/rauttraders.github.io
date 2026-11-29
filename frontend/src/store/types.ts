@@ -49,8 +49,7 @@ export interface OrderItem {
 }
 
 /**
- * A placed order, as the admin sees it: what was ordered and the calculated total — nothing about the customer.
- * (The server may still send older fields such as `customer` or `status` on existing orders; they are ignored.)
+ * Customer delivery contact details submitted optionally at checkout.
  */
 export interface OrderCustomerInfo {
   name?: string

@@ -1,4 +1,4 @@
-import type { MiddlewareHandler } from 'hono'
+import type { Context, MiddlewareHandler } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import type { AppEnv, Env } from '../env'
 import { HttpError } from '../lib/http'
@@ -6,13 +6,15 @@ import { clientIp } from './security'
 
 /**
  * Cheap first line of defence using Cloudflare's built-in rate limiter (no database writes, so a flood cannot use up the
- * free plan's daily write quota). It counts per visitor address; the exact limits are in wrangler.jsonc.
- * If a limiter binding is missing the request is let through (the database-backed limits further in still apply).
+ * free plan's daily write quota). It counts per visitor address by default; the exact limits are in wrangler.jsonc.
  */
-export const rateLimit = (pick: (env: Env) => RateLimit | undefined): MiddlewareHandler<AppEnv> => async (c, next) => {
+export const rateLimit = (
+  pick: (env: Env) => RateLimit | undefined,
+  keyOf: (c: Context<AppEnv>) => string = clientIp,
+): MiddlewareHandler<AppEnv> => async (c, next) => {
   const limiter = pick(c.env)
   if (limiter) {
-    const { success } = await limiter.limit({ key: clientIp(c) })
+    const { success } = await limiter.limit({ key: keyOf(c) })
     if (!success) {
       c.header('Retry-After', '30')
       throw new HttpError(429, 'Too many requests. Please slow down and try again in a moment.')

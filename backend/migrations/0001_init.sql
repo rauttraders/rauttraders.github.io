@@ -1,5 +1,5 @@
 -- Raut Traders — D1 (SQLite) schema. EVERYTHING lives here: catalogue, settings, images, orders, admin login.
--- No shopper personal data is stored anywhere.
+-- Historical v1 note: optional customer delivery details (name, phone, email) were added in 0004_order_customer.sql.
 
 -- ───────────── catalogue ─────────────
 CREATE TABLE categories (

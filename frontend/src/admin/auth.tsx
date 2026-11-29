@@ -3,8 +3,8 @@ import { api, ApiError, getToken, setToken } from '../lib/api'
 import { uploadRef, uploadUrl } from '../lib/media'
 
 /**
- * Sign-in is handled by the Node server (salted scrypt password hash, HttpOnly session cookie).
- * Only personal preferences (dashboard range, idle timeout) are kept on this device.
+ * Sign-in is handled by the Cloudflare Worker API (salted peppered PBKDF2 password hash + D1 session token in Authorization header; no cookies).
+ * Only personal preferences (dashboard range, idle timeout) are kept in localStorage on this device.
  */
 const PREFS_KEY = 'rt-admin-prefs'
 
