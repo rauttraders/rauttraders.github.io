@@ -7,6 +7,7 @@
  */
 
 import { formatINR } from '../../lib/format'
+import { DEFAULT_RECEIPT_PHONE } from '../../lib/receiptPdf'
 import type { OrderCustomerInfo, OrderItem } from '../../store/types'
 import { useLanguage } from '../../hooks/useLanguage'
 import logoUrl from '../../assets/logo.png'
@@ -40,6 +41,7 @@ function fmt(iso: string) {
 
 export default function OrderReceipt({ order, businessName = 'Raut Traders', businessPhone, businessAddress }: Props) {
   const { t } = useLanguage()
+  const displayPhone = businessPhone?.trim() || DEFAULT_RECEIPT_PHONE
   const subtotal = order.items.reduce((s, i) => s + i.price * i.qty, 0)
   const totalUnits = order.items.reduce((s, i) => s + i.qty, 0)
   const isPending = order.status === 'pending'
@@ -74,11 +76,9 @@ export default function OrderReceipt({ order, businessName = 'Raut Traders', bus
                 {businessAddress}
               </p>
             )}
-            {businessPhone && (
-              <p className="m-0 mt-0.5 text-[11.5px] text-[#555555]">
-                {t('customerPhone')}: <span className="font-semibold text-[#222222]">{businessPhone}</span>
-              </p>
-            )}
+            <p className="m-0 mt-0.5 text-[11.5px] text-[#555555]">
+              {t('customerPhone')}: <span className="font-semibold text-[#222222]">{displayPhone}</span>
+            </p>
           </div>
         </div>
 
@@ -225,11 +225,9 @@ export default function OrderReceipt({ order, businessName = 'Raut Traders', bus
         {/* Formal Footer */}
         <div className="border-t border-[#777777] px-3 py-2.5 text-center text-[11px] text-[#555555]">
           <p className="m-0 font-semibold text-[#222222]">{t('receiptThanks')}</p>
-          {businessPhone && (
-            <p className="m-0 mt-0.5">
-              {t('queriesCall')} <span className="font-medium text-[#222222]">{businessPhone}</span>
-            </p>
-          )}
+          <p className="m-0 mt-0.5">
+            {t('queriesCall')} <span className="font-medium text-[#222222]">{displayPhone}</span>
+          </p>
           {businessAddress && <p className="m-0 mt-0.5">{businessAddress}</p>}
         </div>
       </div>

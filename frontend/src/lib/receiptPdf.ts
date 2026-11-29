@@ -209,10 +209,14 @@ function buildMultiPageA4Pdf(pages: PageImage[]): Uint8Array {
   return pdf
 }
 
+/** Fallback shop contact number shown on receipts when Admin Site Settings phone is blank. */
+export const DEFAULT_RECEIPT_PHONE = '8485020576'
+
 /** Generates a multi-page A4 PDF matching the formal invoice layout in OrderReceipt. */
 export async function generateReceiptPdfFile(order: ReceiptOrder, biz: PdfBusiness, lang: Lang = 'en'): Promise<File> {
   const tr = TRANSLATIONS[lang] ?? TRANSLATIONS.en
   const businessName = biz.businessName?.trim() || 'Raut Traders'
+  const displayPhone = biz.businessPhone?.trim() || DEFAULT_RECEIPT_PHONE
   const W = 840
   const pageSliceH = Math.floor((A4_H / A4_W) * W)
   const frameX = 40
@@ -231,7 +235,7 @@ export async function generateReceiptPdfFile(order: ReceiptOrder, biz: PdfBusine
 
   mctx.font = `500 15px ${font}`
   const headerAddressLines = biz.businessAddress ? wrapText(mctx, biz.businessAddress, bizMaxTextW) : []
-  const bizTextH = 34 + headerAddressLines.length * 20 + (biz.businessPhone ? 22 : 0)
+  const bizTextH = 34 + headerAddressLines.length * 20 + 22
   const bizHeaderH = Math.max(logo ? 98 : 66, bizTextH + 28)
 
   const headingY = pagePadY + 22
@@ -347,7 +351,7 @@ export async function generateReceiptPdfFile(order: ReceiptOrder, biz: PdfBusine
 
   mctx.font = `500 14px ${font}`
   const footerAddrLines = biz.businessAddress ? wrapText(mctx, biz.businessAddress, frameW - 36) : []
-  const footerH = 28 + (biz.businessPhone ? 20 : 0) + footerAddrLines.length * 19 + 22
+  const footerH = 28 + 20 + footerAddrLines.length * 19 + 22
 
   let summaryTop = curY
   if (summaryTop + summaryH + footerH > pageBottomOf(summaryTop)) {
@@ -392,12 +396,10 @@ export async function generateReceiptPdfFile(order: ReceiptOrder, biz: PdfBusine
       ctx.fillText(ln, bizTextX, ty)
     }
   }
-  if (biz.businessPhone) {
-    ty += 22
-    ctx.fillStyle = TEXT_PRIMARY
-    ctx.font = `600 15px ${font}`
-    ctx.fillText(`${tr.customerPhone}: ${biz.businessPhone}`, bizTextX, ty)
-  }
+  ty += 22
+  ctx.fillStyle = TEXT_PRIMARY
+  ctx.font = `600 15px ${font}`
+  ctx.fillText(`${tr.customerPhone}: ${displayPhone}`, bizTextX, ty)
 
   // C. Bill To & Invoice Details
   const billingH = billingSubHdrH + billingBodyH
@@ -579,10 +581,8 @@ export async function generateReceiptPdfFile(order: ReceiptOrder, biz: PdfBusine
 
   ctx.fillStyle = TEXT_SECONDARY
   ctx.font = `500 14px ${font}`
-  if (biz.businessPhone) {
-    fy += 20
-    ctx.fillText(`${tr.queriesCall} ${biz.businessPhone}`, W / 2, fy)
-  }
+  fy += 20
+  ctx.fillText(`${tr.queriesCall} ${displayPhone}`, W / 2, fy)
   for (const ln of footerAddrLines) {
     fy += 19
     ctx.fillText(ln, W / 2, fy)
