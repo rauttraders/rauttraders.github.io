@@ -37,7 +37,7 @@ const ALL = GROUPS.flatMap((g) => g.items)
 
 export default function AdminLayout() {
   const { authed, logout, profile, username, prefs, usingDefaults } = useAuth()
-  const { settings, saveError, saving, ready, newOrders } = useStore()
+  const { settings, saveError, saving, ready, newOrders, offline } = useStore()
   const [toast, setToast] = useState<{ id: number; text: string } | null>(null)
   const { theme, setTheme } = useTheme()
   const menu = usePopover<HTMLButtonElement>()
@@ -111,6 +111,14 @@ export default function AdminLayout() {
           <ShieldAlert size={16} aria-hidden className="shrink-0" />
           <span>You are using a temporary password. Change it now to secure your admin panel.</span>
           <Link to="/admin/account" className="ml-auto shrink-0 rounded-lg bg-white/20 px-3 py-1 text-white no-underline hover:bg-white/30 max-md:ml-0">Change password →</Link>
+        </div>
+      )}
+      {/* Phase-1: offline / load-failed banner — editing is blocked until the server responds. */}
+      {offline && (
+        <div className="sticky top-0 z-[60] flex items-center gap-3 bg-[#8a5a00] px-6 py-2.5 text-[13px] font-semibold text-white max-lg:px-4 max-md:gap-2 max-md:px-3 max-md:py-2 max-md:text-[12px]">
+          <ShieldAlert size={16} aria-hidden className="shrink-0" />
+          <span>Server connection failed — catalogue editing is disabled. Reload the page to reconnect before making changes.</span>
+          <button type="button" onClick={() => window.location.reload()} className="ml-auto shrink-0 cursor-pointer rounded-lg border-0 bg-white/20 px-3 py-1 text-white hover:bg-white/30 max-md:ml-0">Reload →</button>
         </div>
       )}
       {open && <div className="fixed inset-0 z-40 bg-black/50 lg:hidden" onClick={() => setOpen(false)} aria-hidden />}

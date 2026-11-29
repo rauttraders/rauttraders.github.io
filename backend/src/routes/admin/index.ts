@@ -157,7 +157,9 @@ adminRoutes.put('/state', async (c) => {
   const raw = await c.req.json().catch(() => null)
   // The page says which version of the shop data it started from; if someone saved in between, the save is refused (409).
   const sent = (raw as { version?: unknown } | null)?.version
-  if (sent !== undefined && (typeof sent !== 'number' || !Number.isInteger(sent) || sent < 1)) throw new HttpError(400, 'Invalid version.')
+  // Phase-1: require a numeric version. Missing version means the panel never finished loading — refuse with 428.
+  if (sent === undefined || sent === null) throw new HttpError(428, 'Reload the admin panel before saving. (No catalogue version was sent.)')
+  if (typeof sent !== 'number' || !Number.isInteger(sent) || sent < 1) throw new HttpError(400, 'Invalid version.')
   const catalogue = cleanCatalogue(raw)
   const refs = await externalizeImages(c.env.DB, [...catalogue.products.map((p) => p.image), ...catalogue.brands.map((b) => b.logo), ...catalogue.slides.map((s) => s.image)])
   let i = 0

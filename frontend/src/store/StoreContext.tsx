@@ -114,7 +114,7 @@ interface StoreApi extends StoreState {
 }
 
 const Ctx = createContext<StoreApi | null>(null)
-const POLL_MS = 10000
+const POLL_MS = 30000
 
 export function StoreProvider({ children }: { children: ReactNode }) {
   const { authed } = useAuth()
@@ -129,12 +129,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const dirty = useRef(false)
   const version = useRef<number | undefined>(undefined)
   const known = useRef<Set<string> | null>(null)
+  /**
+   * Phase-1 guard: set to true only after /admin/state succeeds and version.current is a number.
+   * Reset whenever authed changes. mutate() and the autosave effect both check this before writing.
+   */
+  const loadedOk = useRef(false)
 
   // ---- load: public catalogue for visitors, full state for the signed-in admin
   useEffect(() => {
     if (authed === null) return
     let alive = true
     dirty.current = false
+    loadedOk.current = false
+    version.current = undefined
     known.current = null
     ;(async () => {
       try {
@@ -145,22 +152,35 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           pub = await api<Catalogue & { seeded: boolean }>('/public')
         }
         if (!alive) return
-        let data: Catalogue = pub
         if (authed) {
-          data = await api<Catalogue>('/admin/state')
-          version.current = data.version
-          const list = await api<Order[]>('/admin/orders')
+          // Phase-1: use allSettled so a failed /admin/orders load never resets the catalogue.
+          const [stateRes, ordersRes] = await Promise.allSettled([
+            api<Catalogue>('/admin/state'),
+            api<Order[]>('/admin/orders'),
+          ])
           if (!alive) return
-          known.current = new Set(list.map((o) => o.id))
-          setOrders(list)
+          if (stateRes.status === 'rejected') {
+            // Could not load catalogue — stay in offline mode; do NOT touch cat with emptyCatalogue().
+            setOffline(true)
+            return
+          }
+          const data = stateRes.value
+          version.current = data.version
+          loadedOk.current = typeof data.version === 'number'
+          setCat(fromServer(data))
+          if (ordersRes.status === 'fulfilled') {
+            known.current = new Set(ordersRes.value.map((o) => o.id))
+            setOrders(ordersRes.value)
+          }
+          // If orders failed we still have catalogue — just show empty order list for now.
         } else {
+          setCat(fromServer(pub))
           setOrders([])
         }
-        setCat(fromServer(data))
         setOffline(false)
       } catch {
         if (!alive) return
-        setCat(emptyCatalogue())
+        // Public fetch failed — offline for visitors; catalogue stays empty (no admin edit path).
         setOffline(true)
       } finally {
         if (alive) setReady(true)
@@ -173,12 +193,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   // ---- admin: save catalogue changes (debounced)
   useEffect(() => {
-    if (!authed || !dirty.current) return
+    // Phase-1: never fire autosave if the catalogue hasn't been cleanly loaded from the server.
+    if (!authed || !dirty.current || !loadedOk.current || typeof version.current !== 'number') return
     const t = setTimeout(async () => {
-      dirty.current = false
       setSaving(true)
       try {
         const out = await api<Pick<Catalogue, 'products' | 'brands' | 'slides' | 'version'>>('/admin/state', { method: 'PUT', body: { ...toServer(cat), version: version.current } })
+        dirty.current = false // only clear after success
         if (out.version) version.current = out.version
         // Uploaded images came back as /uploads URLs; swap them in without triggering another save.
         setCat((c) => ({ ...c, products: out.products.map((p) => ({ ...p, image: imageFromStored(p.image) })), brands: out.brands.map((b) => ({ ...b, logo: imageFromStored(b.logo) })), slides: out.slides.map((x) => ({ ...x, image: imageFromStored(x.image) })) }))
@@ -191,14 +212,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       } finally {
         setSaving(false)
       }
-    }, 600)
+    }, 1500)
     return () => clearTimeout(t)
   }, [cat, authed, toast])
 
   const mutate = useCallback((fn: (c: Omit<StoreState, 'orders'>) => Omit<StoreState, 'orders'>) => {
+    // Phase-1: block edits until the catalogue is confirmed loaded from the server.
+    if (!loadedOk.current) {
+      toast.error('Not connected to the server. Reload the page before editing.')
+      return
+    }
     dirty.current = true
     setCat(fn)
-  }, [])
+  }, [toast])
 
   // ---- admin: poll for new orders
   const refreshOrders = useCallback(async () => {
