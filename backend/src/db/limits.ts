@@ -22,6 +22,8 @@ export async function purgeExpired(db: D1Database): Promise<void> {
     db.prepare('DELETE FROM sessions WHERE expires_at < ?1').bind(now),
     db.prepare('DELETE FROM login_attempts WHERE window_start < ?1 AND locked_until < ?2').bind(dayAgo, now),
     db.prepare('DELETE FROM order_limits WHERE window_start < ?1').bind(dayAgo),
+    // Phase-5: also purge contact_limits (was missing — table grows unbounded otherwise).
+    db.prepare('DELETE FROM contact_limits WHERE window_start < ?1').bind(dayAgo),
     db.prepare("DELETE FROM audit_log WHERE at < datetime('now', '-180 days')"),
     db.prepare('DELETE FROM idempotency WHERE created_at < ?1').bind(now - 48 * 3600 * 1000),
   ])

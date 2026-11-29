@@ -154,7 +154,7 @@ export async function clearSampleOrders(db: D1Database): Promise<void> {
   ])
 }
 
-export interface ImportOrder { id?: string; createdAt: string; items: OrderItemDTO[]; sample?: boolean }
+export interface ImportOrder { id?: string; createdAt: string; items: OrderItemDTO[]; sample?: boolean; customer?: OrderCustomerDTO }
 
 const LINES_PER_CHUNK = 4000 // keeps each JSON parameter well under D1's ~2 MB limit
 
@@ -176,7 +176,8 @@ export async function importOrders(db: D1Database, list: ImportOrder[]): Promise
     let id = o.id && /^RT-\d+$/.test(o.id) ? o.id : ''
     if (!id || seen.has(id)) id = `RT-${++next}`
     seen.add(id)
-    return { id, createdAt: o.createdAt, sample: o.sample ? 1 : 0, lines: o.items.filter((i) => i.id && i.qty >= 1) }
+    // Phase-5: carry customer details through restore so buyer info is not lost.
+    return { id, createdAt: o.createdAt, sample: o.sample ? 1 : 0, lines: o.items.filter((i) => i.id && i.qty >= 1), customer: o.customer }
   })
   const maxId = Math.max(next, ...prepared.map((o) => Number(o.id.slice(3))))
 
@@ -184,15 +185,17 @@ export async function importOrders(db: D1Database, list: ImportOrder[]): Promise
   let lines = 0
   const flush = async (last: boolean) => {
     if (!chunk.length) return
-    const orders = chunk.map((o) => ({ id: o.id, createdAt: o.createdAt, total: o.lines.reduce((s, i) => s + i.price * i.qty, 0), sample: o.sample }))
+    // Phase-5: include customer_name/phone/email in the INSERT so restore preserves buyer info.
+    const orders = chunk.map((o) => ({ id: o.id, createdAt: o.createdAt, total: o.lines.reduce((s, i) => s + i.price * i.qty, 0), sample: o.sample, customerName: o.customer?.name ?? '', customerPhone: o.customer?.phone ?? '', customerEmail: o.customer?.email ?? '' }))
     const items = chunk.flatMap((o) => o.lines.map((i) => ({ orderId: o.id, productId: i.id, name: i.name, company: i.company, categoryId: i.categoryId, size: i.size, price: i.price, qty: Math.min(999, Math.floor(i.qty)) })))
     const idsJson = JSON.stringify(orders.map((o) => o.id))
     await db.batch([
       db.prepare("DELETE FROM order_items WHERE order_id IN (SELECT value FROM json_each(?1))").bind(idsJson),
       db
         .prepare(
-          `INSERT OR REPLACE INTO orders (id, created_at, total, sample)
-           SELECT json_extract(value,'$.id'), json_extract(value,'$.createdAt'), json_extract(value,'$.total'), json_extract(value,'$.sample') FROM json_each(?1)`,
+          `INSERT OR REPLACE INTO orders (id, created_at, total, sample, customer_name, customer_phone, customer_email)
+           SELECT json_extract(value,'$.id'), json_extract(value,'$.createdAt'), json_extract(value,'$.total'), json_extract(value,'$.sample'),
+                  json_extract(value,'$.customerName'), json_extract(value,'$.customerPhone'), json_extract(value,'$.customerEmail') FROM json_each(?1)`,
         )
         .bind(JSON.stringify(orders)),
       db

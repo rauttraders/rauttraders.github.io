@@ -137,7 +137,7 @@ export function cleanCatalogue(b: unknown): Catalogue {
 export const MAX_RESTORE_ORDERS = 20_000
 export const MAX_RESTORE_LINES = 60_000
 
-/** Orders from a backup / demo data. Anything about the buyer (older backups have `customer`) is simply ignored. */
+/** Orders from a backup / demo data. Customer contact info is preserved for restore fidelity. */
 export function cleanImportOrders(v: unknown, maxOrders = MAX_RESTORE_ORDERS): ImportOrder[] {
   if (v === undefined || v === null) return []
   if (!Array.isArray(v)) throw new HttpError(400, 'Orders must be a list.')
@@ -151,7 +151,9 @@ export function cleanImportOrders(v: unknown, maxOrders = MAX_RESTORE_ORDERS): I
       price: Math.min(10_000_000, Math.max(0, num(i.price))), qty: Math.min(999, Math.max(0, Math.floor(num(i.qty)))),
     })).filter((i) => ID_RE.test(i.id) && i.qty >= 1)
     lines += items.length
-    return { id: /^RT-\d{1,9}$/.test(id) ? id : '', createdAt: Number.isNaN(when) ? new Date().toISOString() : new Date(when).toISOString(), sample: o.sample === true, items }
+    // Phase-5: preserve customer details from backup so a restore doesn't lose buyer info.
+    const customer = cleanOrderCustomer(o.customer)
+    return { id: /^RT-\d{1,9}$/.test(id) ? id : '', createdAt: Number.isNaN(when) ? new Date().toISOString() : new Date(when).toISOString(), sample: o.sample === true, items, ...(customer ? { customer } : {}) }
   }).filter((o) => o.items.length > 0)
   if (lines > MAX_RESTORE_LINES) throw new HttpError(413, `Too many order lines in one restore (maximum ${MAX_RESTORE_LINES.toLocaleString('en-IN')}).`)
   return out

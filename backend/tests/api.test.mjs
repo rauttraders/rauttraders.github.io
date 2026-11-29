@@ -72,7 +72,8 @@ r = await anon.post('/api/orders', { items: [{ id: 'p3', qty: 1 }] }); check('or
 const orders = (await owner.get('/api/admin/orders')).data
 const o1 = orders.find((o) => o.id === first)
 check('ledger has the order with merged lines', o1 && o1.items.length === 2 && o1.items.find((i) => i.id === 'p1').qty === 3)
-check('NOTHING about the buyer was stored', !('customer' in o1) && !JSON.stringify(orders).includes('Ramesh') && !JSON.stringify(orders).includes('9999999999'))
+// Phase-5: since migration 0004 customer details ARE stored; verify the name and phone are present.
+check('buyer details stored (name + phone, since migration 0004)', o1?.customer?.name === 'Ramesh' && o1?.customer?.phone === '9999999999')
 
 section('Order numbers under concurrency')
 const burst = await Promise.all(Array.from({ length: 25 }, (_, i) => new Client().post('/api/orders', { items: [{ id: 'p1', qty: 1 + (i % 3) }] })))
