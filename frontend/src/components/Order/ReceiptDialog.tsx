@@ -32,7 +32,7 @@ function triggerDownload(file: File) {
 
 export default function ReceiptDialog({ order, onClose }: Props) {
   const { settings } = useStore()
-  const { t } = useLanguage()
+  const { t, language } = useLanguage()
   const toast = useToast()
   const [sharingWa, setSharingWa] = useState(false)
   const [downloading, setDownloading] = useState(false)
@@ -55,11 +55,15 @@ export default function ReceiptDialog({ order, onClose }: Props) {
   const waHref = whatsappUrl(settings, waText)
 
   const makePdf = () =>
-    generateReceiptPdfFile(order, {
-      businessName: settings.business.name,
-      businessPhone: settings.business.phone,
-      businessAddress: settings.business.address,
-    })
+    generateReceiptPdfFile(
+      order,
+      {
+        businessName: settings.business.name,
+        businessPhone: settings.business.phone,
+        businessAddress: settings.business.address,
+      },
+      language,
+    )
 
   const handleDownloadPdf = async () => {
     if (downloading) return
@@ -111,8 +115,8 @@ export default function ReceiptDialog({ order, onClose }: Props) {
       role="dialog"
       aria-label="Order Receipt"
     >
-      <div className="receipt-dialog-card flex w-full max-w-[500px] flex-col overflow-hidden rounded-2xl bg-[#f5f5f5] shadow-[0_20px_60px_rgba(0,0,0,0.35)] dark:bg-[#26272b]"
-        style={{ maxHeight: '90vh' }}>
+      <div className="receipt-dialog-card flex w-full max-w-[820px] flex-col overflow-hidden rounded-2xl bg-[#f5f5f5] shadow-[0_20px_60px_rgba(0,0,0,0.35)] dark:bg-[#26272b]"
+        style={{ maxHeight: '92vh' }}>
 
         {/* Dialog header */}
         <div className="no-print flex shrink-0 items-center justify-between gap-2 border-b border-[#ececf0] bg-white px-5 py-3.5 dark:border-[#45464c] dark:bg-[#34353a] max-sm:px-3.5">
@@ -147,8 +151,8 @@ export default function ReceiptDialog({ order, onClose }: Props) {
           </div>
         </div>
 
-        {/* Scrollable receipt */}
-        <div className="receipt-dialog-scroll overflow-y-auto p-4" style={{ WebkitOverflowScrolling: 'touch' }}>
+        {/* Scrollable A4 receipt preview */}
+        <div className="receipt-dialog-scroll overflow-y-auto bg-[#e5e5e7] p-6 dark:bg-[#1f2023] max-sm:p-2" style={{ WebkitOverflowScrolling: 'touch' }}>
           <OrderReceipt
             order={order}
             businessName={settings.business.name}

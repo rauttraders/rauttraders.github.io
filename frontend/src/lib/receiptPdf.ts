@@ -1,5 +1,6 @@
-import logoUrl from '../assets/sortlogo.png'
+import logoUrl from '../assets/logo.png'
 import type { ReceiptOrder } from '../components/Order/OrderReceipt'
+import { TRANSLATIONS, type Lang } from '../i18n/translations'
 import { formatINR } from './format'
 
 interface PdfBusiness {
@@ -11,6 +12,13 @@ interface PdfBusiness {
 const A4_W = 595
 const A4_H = 842
 
+const BORDER = '#777777'
+const LIGHT_DIVIDER = '#d4d4d4'
+const TEXT_PRIMARY = '#222222'
+const TEXT_SECONDARY = '#555555'
+const HEADER_BG = '#F2F2F2'
+const SUBTLE_BG = '#F8F8F8'
+
 function loadImage(src: string): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
     const img = new Image()
@@ -21,28 +29,105 @@ function loadImage(src: string): Promise<HTMLImageElement | null> {
   })
 }
 
+function toGrayscaleCanvas(img: HTMLImageElement, w: number, h: number): HTMLCanvasElement {
+  const c = document.createElement('canvas')
+  c.width = w
+  c.height = h
+  const ctx = c.getContext('2d')!
+  ctx.drawImage(img, 0, 0, w, h)
+  try {
+    const data = ctx.getImageData(0, 0, w, h)
+    const d = data.data
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i + 3] === 0) continue
+      const lum = Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2])
+      const ink = Math.max(0, Math.min(255, Math.round((lum - 128) * 1.15 + 128)))
+      d[i] = ink
+      d[i + 1] = ink
+      d[i + 2] = ink
+    }
+    ctx.putImageData(data, 0, 0)
+  } catch {
+    /* keep original pixels if image pixel read is blocked */
+  }
+  return c
+}
+
 function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
   const words = text.trim().split(/\s+/)
   if (!words.length || !words[0]) return []
   const lines: string[] = []
-  let line = words[0]
-  for (let i = 1; i < words.length; i++) {
-    const test = `${line} ${words[i]}`
-    if (ctx.measureText(test).width <= maxWidth) {
-      line = test
+  let line = ''
+  for (const word of words) {
+    const candidate = line ? `${line} ${word}` : word
+    if (ctx.measureText(candidate).width <= maxWidth) {
+      line = candidate
     } else {
-      lines.push(line)
-      line = words[i]
+      if (line) lines.push(line)
+      if (ctx.measureText(word).width <= maxWidth) {
+        line = word
+      } else {
+        let part = ''
+        for (const ch of word) {
+          if (ctx.measureText(part + ch).width <= maxWidth) {
+            part += ch
+          } else {
+            if (part) lines.push(part)
+            part = ch
+          }
+        }
+        line = part
+      }
     }
   }
-  lines.push(line)
+  if (line) lines.push(line)
   return lines
 }
 
-function roundRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
+function drawFittedText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  maxWidth: number,
+  fontWeight: number,
+  basePx: number,
+  fontFamily: string,
+  align: CanvasTextAlign = 'left',
+) {
+  let size = basePx
+  ctx.font = `${fontWeight} ${size}px ${fontFamily}`
+  while (size > 11 && ctx.measureText(text).width > maxWidth) {
+    size -= 1
+    ctx.font = `${fontWeight} ${size}px ${fontFamily}`
+  }
+  ctx.textAlign = align
+  ctx.fillText(text, x, y)
+  ctx.textAlign = 'left'
+}
+
+function drawRectBorder(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, color = BORDER) {
+  ctx.strokeStyle = color
+  ctx.lineWidth = 1
+  ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1)
+}
+
+function drawHLine(ctx: CanvasRenderingContext2D, x1: number, x2: number, y: number, color = BORDER) {
+  ctx.strokeStyle = color
+  ctx.lineWidth = 1
   ctx.beginPath()
-  ctx.roundRect(x, y, w, h, r)
-  ctx.closePath()
+  ctx.moveTo(x1, y + 0.5)
+  ctx.lineTo(x2, y + 0.5)
+  ctx.stroke()
+}
+
+function drawVLine(ctx: CanvasRenderingContext2D, x: number, y1: number, y2: number, color = BORDER) {
+  ctx.strokeStyle = color
+  ctx.lineWidth = 1
+  ctx.beginPath()
+  ctx.moveTo(x + 0.5, y1)
+  ctx.lineTo(x + 0.5, y2)
+  ctx.stroke()
 }
 
 function base64ToBytes(b64: string): Uint8Array {
@@ -124,59 +209,154 @@ function buildMultiPageA4Pdf(pages: PageImage[]): Uint8Array {
   return pdf
 }
 
-/** Generates a real multi-page A4 PDF File of the order receipt so every item and detail is visible. */
-export async function generateReceiptPdfFile(order: ReceiptOrder, biz: PdfBusiness): Promise<File> {
+/** Generates a multi-page A4 PDF matching the formal invoice layout in OrderReceipt. */
+export async function generateReceiptPdfFile(order: ReceiptOrder, biz: PdfBusiness, lang: Lang = 'en'): Promise<File> {
+  const tr = TRANSLATIONS[lang] ?? TRANSLATIONS.en
   const businessName = biz.businessName?.trim() || 'Raut Traders'
   const W = 840
   const pageSliceH = Math.floor((A4_H / A4_W) * W)
-  const padX = 48
-  const innerW = W - padX * 2
+  const frameX = 40
+  const frameW = W - frameX * 2 // 760
+  const pagePadY = 34
   const font = "'Nunito', 'Noto Sans', system-ui, -apple-system, sans-serif"
 
   const measureCanvas = document.createElement('canvas')
   const mctx = measureCanvas.getContext('2d')!
-  mctx.font = `700 23px ${font}`
-  const itemRows = order.items.map((item) => {
-    const nameLines = wrapText(mctx, item.name, 330)
-    const meta = `${item.company}${item.size && item.size !== '0' ? ` · ${item.size}` : ''}`
-    const rowH = Math.max(66, nameLines.length * 28 + (meta ? 34 : 16))
-    return { item, nameLines, meta, rowH }
+
+  const logo = await loadImage(logoUrl)
+  const logoH = 72
+  const logoW = logo ? Math.round((logo.width / logo.height) * logoH) : 0
+  const bizTextX = logo ? frameX + 18 + logoW + 18 : frameX + 18
+  const bizMaxTextW = frameX + frameW - 18 - bizTextX
+
+  mctx.font = `500 15px ${font}`
+  const headerAddressLines = biz.businessAddress ? wrapText(mctx, biz.businessAddress, bizMaxTextW) : []
+  const bizTextH = 34 + headerAddressLines.length * 20 + (biz.businessPhone ? 22 : 0)
+  const bizHeaderH = Math.max(logo ? 98 : 66, bizTextH + 28)
+
+  const headingY = pagePadY + 22
+  const frameTop = pagePadY + 38
+  const billingTop = frameTop + bizHeaderH
+  const billingColW = Math.round(frameW / 2)
+  const billingSubHdrH = 32
+  const billingMaxW = billingColW - 28
+
+  const isPending = order.status === 'pending'
+  const fmtDate = new Date(order.createdAt).toLocaleString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
   })
 
-  mctx.font = `500 20px ${font}`
-  const addressLines = biz.businessAddress ? wrapText(mctx, biz.businessAddress, innerW) : []
-
-  const customerRows: [string, string][] = []
-  if (order.customer?.name) customerRows.push(['Name', order.customer.name])
-  if (order.customer?.phone) customerRows.push(['Phone', order.customer.phone])
-  if (order.customer?.email) customerRows.push(['Email', order.customer.email])
-
-  const headerH = 126
-  const introTopY = headerH + 40 + 66 + 34 + 36 + 38
-  const detailsEndY = introTopY + 42 * (3 + customerRows.length) + 34 + 38
-  const itemsStartY = detailsEndY + 38 + 16
-
-  let simY = itemsStartY
-  const itemOffsets: number[] = []
-  for (const row of itemRows) {
-    const pageEnd = Math.ceil((simY + 1) / pageSliceH) * pageSliceH
-    if (simY + row.rowH > pageEnd - 24) {
-      simY = pageEnd + 36
-    }
-    itemOffsets.push(simY)
-    simY += row.rowH
-  }
-
-  const summaryBlockH = 22 + 38 + 42 * 2 + 28 + 82 + 28
-  const footerBlockH = 42 + 38 + 30 + (biz.businessPhone ? 28 : 0) + addressLines.length * 26 + 44
-  let summaryY = simY
-  const summaryPageEnd = Math.ceil((summaryY + 1) / pageSliceH) * pageSliceH
-  if (summaryY + summaryBlockH + footerBlockH > summaryPageEnd - 18) {
-    if (summaryBlockH + footerBlockH < pageSliceH - 60) {
-      summaryY = summaryPageEnd + 36
+  const leftBillingLines: { text: string; bold: boolean; color: string }[] = []
+  if (order.customer?.name) {
+    mctx.font = `700 16px ${font}`
+    for (const ln of wrapText(mctx, order.customer.name.toUpperCase(), billingMaxW)) {
+      leftBillingLines.push({ text: ln, bold: true, color: TEXT_PRIMARY })
     }
   }
-  const totalH = summaryY + summaryBlockH + footerBlockH
+  if (order.customer?.phone) {
+    mctx.font = `600 15px ${font}`
+    for (const ln of wrapText(mctx, `${tr.customerPhone}: ${order.customer.phone}`, billingMaxW)) {
+      leftBillingLines.push({ text: ln, bold: false, color: TEXT_PRIMARY })
+    }
+  }
+  if (order.customer?.email) {
+    mctx.font = `500 14px ${font}`
+    for (const ln of wrapText(mctx, `${tr.customerEmail}: ${order.customer.email}`, billingMaxW)) {
+      leftBillingLines.push({ text: ln, bold: false, color: TEXT_SECONDARY })
+    }
+  }
+  if (!leftBillingLines.length) {
+    leftBillingLines.push({ text: '—', bold: false, color: TEXT_SECONDARY })
+  }
+
+  const rightBillingRaw = [
+    `${tr.invoiceNo}: ${order.id}`,
+    `${tr.dateTime}: ${fmtDate}`,
+    `${tr.status}: ${isPending ? tr.awaitingConfirmation : tr.confirmed}`,
+  ]
+  const rightBillingLines: { label: string; value: string }[] = rightBillingRaw.map((entry) => {
+    const idx = entry.indexOf(':')
+    return { label: entry.slice(0, idx + 1), value: entry.slice(idx + 2) }
+  })
+  mctx.font = `500 15px ${font}`
+  const rightRenderedLines = rightBillingLines.flatMap((pair) =>
+    wrapText(mctx, `${pair.label} ${pair.value}`, billingMaxW),
+  )
+
+  const billingBodyH = Math.max(
+    leftBillingLines.length * 22 + 20,
+    rightRenderedLines.length * 22 + 20,
+    56,
+  )
+  const firstTableTop = billingTop + billingSubHdrH + billingBodyH
+
+  // 6 columns totaling frameW = 760: [6%, 42%, 11%, 11%, 15%, 15%]
+  const colW = [46, 319, 84, 84, 114, 113] as const
+  const colX = [
+    frameX,
+    frameX + colW[0],
+    frameX + colW[0] + colW[1],
+    frameX + colW[0] + colW[1] + colW[2],
+    frameX + colW[0] + colW[1] + colW[2] + colW[3],
+    frameX + colW[0] + colW[1] + colW[2] + colW[3] + colW[4],
+  ] as const
+
+  mctx.font = `600 15px ${font}`
+  const itemRows = order.items.map((item) => {
+    const nameLines = wrapText(mctx, item.name, colW[1] - 18)
+    const rowH = Math.max(36, nameLines.length * 20 + (item.company ? 18 : 0) + 14)
+    return { item, nameLines, rowH }
+  })
+
+  const tableHeaderH = 38
+  let curY = firstTableTop + tableHeaderH
+  const headerPlacements: number[] = [firstTableTop]
+  const rowPlacements: { idx: number; y: number }[] = []
+
+  const pageBottomOf = (yPos: number) => (Math.floor(yPos / pageSliceH) + 1) * pageSliceH - pagePadY
+  const nextPageTopOf = (yPos: number) => (Math.floor(yPos / pageSliceH) + 1) * pageSliceH + pagePadY
+
+  itemRows.forEach((row, idx) => {
+    if (curY + row.rowH > pageBottomOf(curY)) {
+      curY = nextPageTopOf(curY)
+      headerPlacements.push(curY)
+      curY += tableHeaderH
+    }
+    rowPlacements.push({ idx, y: curY })
+    curY += row.rowH
+  })
+
+  const totalRowH = 36
+  if (curY + totalRowH > pageBottomOf(curY)) {
+    curY = nextPageTopOf(curY)
+  }
+  const totalRowY = curY
+  curY += totalRowH
+
+  // Measure summary + footer block and keep them together on one page when feasible
+  const leftSummaryW = colX[3] - frameX - 28
+  mctx.font = `500 14px ${font}`
+  const waNoteLines = wrapText(mctx, tr.receiptWaNote, leftSummaryW)
+  const leftSummaryH = 26 + 22 + waNoteLines.length * 19 + 20
+  const rightSummaryH = 34 + 34 + 44
+  const summaryH = Math.max(leftSummaryH, rightSummaryH)
+
+  mctx.font = `500 14px ${font}`
+  const footerAddrLines = biz.businessAddress ? wrapText(mctx, biz.businessAddress, frameW - 36) : []
+  const footerH = 28 + (biz.businessPhone ? 20 : 0) + footerAddrLines.length * 19 + 22
+
+  let summaryTop = curY
+  if (summaryTop + summaryH + footerH > pageBottomOf(summaryTop)) {
+    if (summaryH + footerH < pageSliceH - pagePadY * 2) {
+      summaryTop = nextPageTopOf(summaryTop)
+    }
+  }
+  const footerTop = summaryTop + summaryH
+  const totalH = Math.max(pageSliceH, Math.ceil((footerTop + footerH + pagePadY) / pageSliceH) * pageSliceH)
 
   const canvas = document.createElement('canvas')
   canvas.width = W
@@ -186,218 +366,230 @@ export async function generateReceiptPdfFile(order: ReceiptOrder, biz: PdfBusine
   ctx.fillStyle = '#ffffff'
   ctx.fillRect(0, 0, W, totalH)
 
-  ctx.fillStyle = '#ef5350'
-  ctx.fillRect(0, 0, W, headerH)
+  // A. Centered Document Heading
+  ctx.fillStyle = TEXT_PRIMARY
+  ctx.font = `700 22px ${font}`
+  ctx.textAlign = 'center'
+  ctx.fillText(tr.invoiceHeading.toUpperCase(), W / 2, headingY)
+  ctx.textAlign = 'left'
 
-  const logo = await loadImage(logoUrl)
-  let nameX = padX
+  // B. Business Header
+  drawRectBorder(ctx, frameX, frameTop, frameW, bizHeaderH)
   if (logo) {
-    const lh = 56
-    const lw = Math.round((logo.width / logo.height) * lh)
-    const lc = document.createElement('canvas')
-    lc.width = lw
-    lc.height = lh
-    const lctx = lc.getContext('2d')!
-    lctx.drawImage(logo, 0, 0, lw, lh)
-    lctx.globalCompositeOperation = 'source-in'
-    lctx.fillStyle = '#ffffff'
-    lctx.fillRect(0, 0, lw, lh)
-    ctx.drawImage(lc, padX, 34)
-    nameX = padX + lw + 18
+    const grayLogo = toGrayscaleCanvas(logo, logoW, logoH)
+    const logoY = frameTop + Math.round((bizHeaderH - logoH) / 2)
+    ctx.drawImage(grayLogo, frameX + 18, logoY)
   }
 
-  ctx.fillStyle = '#ffffff'
-  ctx.font = `800 30px ${font}`
-  ctx.fillText(businessName, nameX, 72)
-
-  ctx.fillStyle = 'rgba(255,255,255,0.22)'
-  roundRectPath(ctx, W - padX - 134, 42, 134, 40, 20)
-  ctx.fill()
-  ctx.fillStyle = '#ffffff'
-  ctx.font = `700 20px ${font}`
-  ctx.textAlign = 'center'
-  ctx.fillText('RECEIPT', W - padX - 67, 69)
-  ctx.textAlign = 'left'
-
-  let y = headerH + 40
-  const isPending = order.status === 'pending'
-
-  ctx.fillStyle = isPending ? '#fdf0d5' : '#e6f9f1'
-  roundRectPath(ctx, padX, y, isPending ? 260 : 148, 36, 18)
-  ctx.fill()
-  ctx.fillStyle = isPending ? '#8a5a00' : '#1baf7a'
-  ctx.font = `700 19px ${font}`
-  ctx.textAlign = 'center'
-  ctx.fillText(isPending ? 'AWAITING CONFIRMATION' : 'CONFIRMED', padX + (isPending ? 130 : 74), y + 25)
-  ctx.textAlign = 'left'
-
-  y += 66
-  ctx.fillStyle = '#111111'
-  ctx.font = `800 36px ${font}`
-  ctx.fillText(isPending ? 'Order ready on WhatsApp' : 'Order placed!', padX, y)
-
-  y += 34
-  ctx.fillStyle = '#596579'
-  ctx.font = `500 23px ${font}`
-  ctx.fillText('Thank you for shopping with us', padX, y)
-
-  const drawDivider = (atY: number) => {
-    ctx.save()
-    ctx.strokeStyle = '#e5e7eb'
-    ctx.lineWidth = 2
-    ctx.setLineDash([8, 8])
-    ctx.beginPath()
-    ctx.moveTo(padX, atY)
-    ctx.lineTo(W - padX, atY)
-    ctx.stroke()
-    ctx.restore()
-  }
-
-  y += 36
-  drawDivider(y)
-  y += 38
-
-  ctx.fillStyle = '#596579'
-  ctx.font = `700 19px ${font}`
-  ctx.fillText('ORDER DETAILS', padX, y)
-
-  const fmtDate = new Date(order.createdAt).toLocaleString('en-IN', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  })
-
-  const drawRow = (label: string, val: string, valColor: string, boldVal = true) => {
-    y += 42
-    ctx.fillStyle = '#596579'
-    ctx.font = `500 24px ${font}`
-    ctx.textAlign = 'left'
-    ctx.fillText(label, padX, y)
-    ctx.fillStyle = valColor
-    ctx.font = `${boldVal ? 700 : 600} 24px ${font}`
-    ctx.textAlign = 'right'
-    ctx.fillText(val, W - padX, y)
-    ctx.textAlign = 'left'
-  }
-
-  drawRow('Order ID', order.id, '#ef5350')
-  drawRow('Date & Time', fmtDate, '#111111', false)
-  drawRow('Status', isPending ? 'Sent on WhatsApp, awaiting confirmation' : 'Confirmed', isPending ? '#8a5a00' : '#1baf7a')
-  for (const [lbl, val] of customerRows) {
-    drawRow(lbl, val, '#111111', false)
-  }
-
-  y += 34
-  drawDivider(y)
-  y += 38
-
-  ctx.fillStyle = '#596579'
-  ctx.font = `700 19px ${font}`
-  ctx.fillText('ITEMS ORDERED', padX, y)
-
-  y += 38
-  ctx.font = `700 19px ${font}`
-  ctx.fillText('PRODUCT', padX, y)
-  ctx.textAlign = 'center'
-  ctx.fillText('QTY', padX + 410, y)
-  ctx.textAlign = 'right'
-  ctx.fillText('RATE', padX + 565, y)
-  ctx.fillText('AMOUNT', W - padX, y)
-  ctx.textAlign = 'left'
-
-  itemRows.forEach((row, idx) => {
-    const ry = itemOffsets[idx]
-    if (idx % 2 === 0) {
-      ctx.fillStyle = '#fafafa'
-      ctx.fillRect(padX - 8, ry, innerW + 16, row.rowH)
+  let ty = frameTop + 42
+  ctx.fillStyle = TEXT_PRIMARY
+  drawFittedText(ctx, businessName.toUpperCase(), bizTextX, ty, bizMaxTextW, 800, 28, font, 'left')
+  if (headerAddressLines.length) {
+    ctx.fillStyle = TEXT_SECONDARY
+    ctx.font = `500 15px ${font}`
+    for (const ln of headerAddressLines) {
+      ty += 20
+      ctx.fillText(ln, bizTextX, ty)
     }
-    let ty = ry + 30
-    ctx.fillStyle = '#111111'
-    ctx.font = `700 23px ${font}`
-    row.nameLines.forEach((ln) => {
-      ctx.fillText(ln, padX, ty)
-      ty += 28
-    })
-    if (row.meta) {
-      ctx.fillStyle = '#596579'
-      ctx.font = `500 20px ${font}`
-      ctx.fillText(row.meta, padX, ty)
-    }
-
-    const midY = ry + 32
-    ctx.fillStyle = '#111111'
-    ctx.font = `700 23px ${font}`
-    ctx.textAlign = 'center'
-    ctx.fillText(String(row.item.qty), padX + 410, midY)
-    ctx.textAlign = 'right'
-    ctx.fillStyle = '#596579'
-    ctx.font = `500 22px ${font}`
-    ctx.fillText(formatINR(row.item.price), padX + 565, midY)
-    ctx.fillStyle = '#111111'
-    ctx.font = `700 23px ${font}`
-    ctx.fillText(formatINR(row.item.price * row.item.qty), W - padX, midY)
-    ctx.textAlign = 'left'
-  })
-
-  y = summaryY + 22
-  drawDivider(y)
-  y += 38
-
-  const subtotal = order.items.reduce((s, i) => s + i.price * i.qty, 0)
-  const units = order.items.reduce((s, i) => s + i.qty, 0)
-  ctx.fillStyle = '#596579'
-  ctx.font = `700 19px ${font}`
-  ctx.fillText('PAYMENT SUMMARY', padX, y)
-
-  drawRow(`Subtotal (${units} items)`, formatINR(subtotal), '#111111', false)
-  drawRow('Delivery', 'As agreed on WhatsApp', '#1baf7a', false)
-
-  y += 28
-  ctx.fillStyle = '#fff4f4'
-  roundRectPath(ctx, padX, y, innerW, 82, 20)
-  ctx.fill()
-  ctx.fillStyle = '#111111'
-  ctx.font = `700 27px ${font}`
-  ctx.fillText('Total', padX + 26, y + 51)
-  ctx.fillStyle = '#ef5350'
-  ctx.font = `800 38px ${font}`
-  ctx.textAlign = 'right'
-  ctx.fillText(formatINR(order.total), W - padX - 26, y + 54)
-  ctx.textAlign = 'left'
-
-  y += 110
-  drawDivider(y)
-  y += 42
-
-  ctx.textAlign = 'center'
-  ctx.fillStyle = '#596579'
-  ctx.font = `700 19px ${font}`
-  ctx.fillText(order.id, W / 2, y)
-
-  y += 38
-  ctx.fillStyle = '#111111'
-  ctx.font = `700 24px ${font}`
-  ctx.fillText('Thank you for your order!', W / 2, y)
-
-  y += 30
-  ctx.fillStyle = '#596579'
-  ctx.font = `500 20px ${font}`
-  ctx.fillText('Your order confirmation is shared via WhatsApp.', W / 2, y)
-
+  }
   if (biz.businessPhone) {
-    y += 28
-    ctx.fillText(`Queries? Call: ${biz.businessPhone}`, W / 2, y)
-  }
-  for (const ln of addressLines) {
-    y += 26
-    ctx.fillText(ln, W / 2, y)
+    ty += 22
+    ctx.fillStyle = TEXT_PRIMARY
+    ctx.font = `600 15px ${font}`
+    ctx.fillText(`${tr.customerPhone}: ${biz.businessPhone}`, bizTextX, ty)
   }
 
-  ctx.fillStyle = '#ef5350'
-  ctx.fillRect(0, totalH - 18, W, 18)
+  // C. Bill To & Invoice Details
+  const billingH = billingSubHdrH + billingBodyH
+  drawRectBorder(ctx, frameX, billingTop, frameW, billingH)
+  const billingMidX = frameX + billingColW
+  drawVLine(ctx, billingMidX, billingTop, billingTop + billingH)
 
+  ctx.fillStyle = HEADER_BG
+  ctx.fillRect(frameX + 1, billingTop + 1, billingColW - 1, billingSubHdrH - 1)
+  ctx.fillRect(billingMidX + 1, billingTop + 1, frameW - billingColW - 2, billingSubHdrH - 1)
+  drawHLine(ctx, frameX, frameX + frameW, billingTop + billingSubHdrH)
+
+  ctx.fillStyle = TEXT_PRIMARY
+  ctx.font = `700 15px ${font}`
+  ctx.fillText(`${tr.billTo}:`, frameX + 14, billingTop + 21)
+  ctx.fillText(`${tr.invoiceDetails}:`, billingMidX + 14, billingTop + 21)
+
+  let leftY = billingTop + billingSubHdrH + 24
+  for (const ln of leftBillingLines) {
+    ctx.fillStyle = ln.color
+    ctx.font = `${ln.bold ? 700 : 500} 15px ${font}`
+    ctx.fillText(ln.text, frameX + 14, leftY)
+    leftY += 22
+  }
+
+  let rightY = billingTop + billingSubHdrH + 24
+  ctx.font = `600 15px ${font}`
+  for (const ln of rightRenderedLines) {
+    ctx.fillStyle = TEXT_PRIMARY
+    ctx.fillText(ln, billingMidX + 14, rightY)
+    rightY += 22
+  }
+
+  // D. Table Headers (repeated cleanly if items span multiple A4 pages)
+  const drawTableHeaderAt = (hy: number) => {
+    ctx.fillStyle = HEADER_BG
+    ctx.fillRect(frameX, hy, frameW, tableHeaderH)
+    drawRectBorder(ctx, frameX, hy, frameW, tableHeaderH)
+    for (let c = 1; c < colX.length; c++) drawVLine(ctx, colX[c], hy, hy + tableHeaderH)
+
+    ctx.fillStyle = TEXT_PRIMARY
+    const headBaseY = hy + 24
+    drawFittedText(ctx, '#', colX[0] + colW[0] / 2, headBaseY, colW[0] - 8, 700, 14, font, 'center')
+    drawFittedText(ctx, tr.itemName, colX[1] + 10, headBaseY, colW[1] - 18, 700, 14, font, 'left')
+    drawFittedText(ctx, tr.quantityLabel, colX[2] + colW[2] - 10, headBaseY, colW[2] - 14, 700, 14, font, 'right')
+    drawFittedText(ctx, tr.unitLabel, colX[3] + colW[3] / 2, headBaseY, colW[3] - 12, 700, 14, font, 'center')
+    drawFittedText(ctx, `${tr.pricePerUnit} (₹)`, colX[4] + colW[4] - 10, headBaseY, colW[4] - 14, 700, 14, font, 'right')
+    drawFittedText(ctx, `${tr.amount} (₹)`, colX[5] + colW[5] - 10, headBaseY, colW[5] - 14, 700, 14, font, 'right')
+  }
+
+  for (const hy of headerPlacements) drawTableHeaderAt(hy)
+
+  // Items rows
+  rowPlacements.forEach(({ idx, y: ry }) => {
+    const row = itemRows[idx]
+    ctx.fillStyle = '#ffffff'
+    ctx.fillRect(frameX, ry, frameW, row.rowH)
+    drawRectBorder(ctx, frameX, ry, frameW, row.rowH)
+    for (let c = 1; c < colX.length; c++) drawVLine(ctx, colX[c], ry, ry + row.rowH)
+
+    const baseLineY = ry + 23
+    ctx.fillStyle = TEXT_SECONDARY
+    ctx.font = `500 15px ${font}`
+    ctx.textAlign = 'center'
+    ctx.fillText(String(idx + 1), colX[0] + colW[0] / 2, baseLineY)
+    ctx.textAlign = 'left'
+
+    let lineY = baseLineY
+    ctx.fillStyle = TEXT_PRIMARY
+    ctx.font = `600 15px ${font}`
+    for (const ln of row.nameLines) {
+      ctx.fillText(ln, colX[1] + 10, lineY)
+      lineY += 20
+    }
+    if (row.item.company) {
+      ctx.fillStyle = TEXT_SECONDARY
+      ctx.font = `500 13px ${font}`
+      ctx.fillText(row.item.company, colX[1] + 10, lineY)
+    }
+
+    ctx.fillStyle = TEXT_PRIMARY
+    ctx.font = `500 15px ${font}`
+    ctx.textAlign = 'right'
+    ctx.fillText(String(row.item.qty), colX[2] + colW[2] - 10, baseLineY)
+
+    ctx.fillStyle = TEXT_SECONDARY
+    ctx.textAlign = 'center'
+    const unitText = row.item.size && row.item.size !== '0' ? row.item.size : '-'
+    drawFittedText(ctx, unitText, colX[3] + colW[3] / 2, baseLineY, colW[3] - 10, 500, 14, font, 'center')
+
+    ctx.fillStyle = TEXT_PRIMARY
+    ctx.font = `500 15px ${font}`
+    ctx.textAlign = 'right'
+    ctx.fillText(formatINR(row.item.price), colX[4] + colW[4] - 10, baseLineY)
+
+    ctx.font = `600 15px ${font}`
+    ctx.fillText(formatINR(row.item.price * row.item.qty), colX[5] + colW[5] - 10, baseLineY)
+    ctx.textAlign = 'left'
+  })
+
+  // E. Items Total Row
+  const subtotal = order.items.reduce((s, i) => s + i.price * i.qty, 0)
+  const totalUnits = order.items.reduce((s, i) => s + i.qty, 0)
+
+  ctx.fillStyle = SUBTLE_BG
+  ctx.fillRect(frameX, totalRowY, frameW, totalRowH)
+  drawRectBorder(ctx, frameX, totalRowY, frameW, totalRowH)
+  for (let c = 1; c < colX.length; c++) drawVLine(ctx, colX[c], totalRowY, totalRowY + totalRowH)
+
+  ctx.fillStyle = TEXT_PRIMARY
+  ctx.font = `700 15px ${font}`
+  ctx.fillText(tr.total, colX[1] + 10, totalRowY + 23)
+  ctx.textAlign = 'right'
+  ctx.fillText(String(totalUnits), colX[2] + colW[2] - 10, totalRowY + 23)
+  ctx.fillText(formatINR(subtotal), colX[5] + colW[5] - 10, totalRowY + 23)
+  ctx.textAlign = 'left'
+
+  // F. Billing Summary
+  const summarySplitX = colX[3]
+  const rightSumW = frameX + frameW - summarySplitX
+  drawRectBorder(ctx, frameX, summaryTop, frameW, summaryH)
+  drawVLine(ctx, summarySplitX, summaryTop, summaryTop + summaryH)
+
+  ctx.fillStyle = TEXT_PRIMARY
+  ctx.font = `700 15px ${font}`
+  ctx.fillText(`${tr.delivery}:`, frameX + 14, summaryTop + 26)
+  ctx.fillStyle = TEXT_SECONDARY
+  ctx.font = `500 15px ${font}`
+  ctx.fillText(tr.agreedOnWa, frameX + 14, summaryTop + 48)
+  let noteY = summaryTop + 74
+  ctx.font = `500 14px ${font}`
+  for (const ln of waNoteLines) {
+    ctx.fillText(ln, frameX + 14, noteY)
+    noteY += 19
+  }
+
+  // Right summary rows
+  const row1Y = summaryTop
+  const row2Y = summaryTop + 34
+  const row3Y = summaryTop + 68
+  const row3H = summaryH - 68
+
+  ctx.fillStyle = TEXT_SECONDARY
+  ctx.font = `500 15px ${font}`
+  ctx.fillText(tr.subTotalLabel, summarySplitX + 14, row1Y + 22)
+  ctx.fillStyle = TEXT_PRIMARY
+  ctx.font = `600 15px ${font}`
+  ctx.textAlign = 'right'
+  ctx.fillText(formatINR(subtotal), frameX + frameW - 14, row1Y + 22)
+  ctx.textAlign = 'left'
+  drawHLine(ctx, summarySplitX, frameX + frameW, row2Y, LIGHT_DIVIDER)
+
+  ctx.fillStyle = TEXT_SECONDARY
+  ctx.font = `500 15px ${font}`
+  ctx.fillText(tr.delivery, summarySplitX + 14, row2Y + 22)
+  ctx.fillStyle = TEXT_PRIMARY
+  ctx.font = `500 14px ${font}`
+  ctx.textAlign = 'right'
+  drawFittedText(ctx, tr.agreedOnWa, frameX + frameW - 14, row2Y + 22, rightSumW - 120, 500, 14, font, 'right')
+  drawHLine(ctx, summarySplitX, frameX + frameW, row3Y, BORDER)
+
+  ctx.fillStyle = HEADER_BG
+  ctx.fillRect(summarySplitX + 1, row3Y + 1, rightSumW - 2, row3H - 2)
+  ctx.fillStyle = TEXT_PRIMARY
+  ctx.font = `700 17px ${font}`
+  ctx.fillText(tr.total, summarySplitX + 14, row3Y + Math.round(row3H / 2) + 6)
+  ctx.font = `800 19px ${font}`
+  ctx.textAlign = 'right'
+  ctx.fillText(formatINR(order.total), frameX + frameW - 14, row3Y + Math.round(row3H / 2) + 6)
+  ctx.textAlign = 'left'
+
+  // G. Formal Footer
+  drawRectBorder(ctx, frameX, footerTop, frameW, footerH)
+  let fy = footerTop + 26
+  ctx.textAlign = 'center'
+  ctx.fillStyle = TEXT_PRIMARY
+  ctx.font = `700 15px ${font}`
+  ctx.fillText(tr.receiptThanks, W / 2, fy)
+
+  ctx.fillStyle = TEXT_SECONDARY
+  ctx.font = `500 14px ${font}`
+  if (biz.businessPhone) {
+    fy += 20
+    ctx.fillText(`${tr.queriesCall} ${biz.businessPhone}`, W / 2, fy)
+  }
+  for (const ln of footerAddrLines) {
+    fy += 19
+    ctx.fillText(ln, W / 2, fy)
+  }
+  ctx.textAlign = 'left'
+
+  // Slice rendered canvas into A4 JPEG pages
   const pageCount = Math.max(1, Math.ceil(totalH / pageSliceH))
   const pages: PageImage[] = []
   for (let p = 0; p < pageCount; p++) {

@@ -144,6 +144,7 @@ html.dark ::-webkit-scrollbar-thumb:hover { background: #ef5350; background-clip
 
 /* ── Print: show only the receipt, hide everything else ─── */
 @media print {
+  @page { size: A4 portrait; margin: 12mm; }
   body > *:not(.receipt-portal-root) { display: none !important; }
   .receipt-portal-root {
     position: static !important;
@@ -162,15 +163,20 @@ html.dark ::-webkit-scrollbar-thumb:hover { background: #ef5350; background-clip
   }
   .receipt-dialog-scroll {
     overflow: visible !important;
+    background: transparent !important;
     padding: 0 !important;
   }
   #printable-receipt {
     display: block !important;
     position: static !important;
-    margin: 0 auto !important;
-    max-width: 420px !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    max-width: 100% !important;
+    width: 100% !important;
     box-shadow: none !important;
   }
+  #printable-receipt thead { display: table-header-group; }
+  #printable-receipt tr { break-inside: avoid; page-break-inside: avoid; }
   body { background: white !important; }
   * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
   .no-print { display: none !important; }
