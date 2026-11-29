@@ -12,17 +12,39 @@ import { usePopover } from './ui/usePopover'
 import Avatar from './ui/Avatar'
 import { api } from '../lib/api'
 
-/** Poll for unread contact messages count. Returns [unread, refresh]. */
+/** Poll for unread contact messages count (paused while the tab is hidden; refreshes when visible). */
 function useUnreadCount(authed: boolean | null): number {
   const [count, setCount] = useState(0)
   useEffect(() => {
     if (!authed) return
-    const load = () => api<{ unread: number }>('/admin/contacts/unread').then((d) => setCount(d.unread)).catch(() => {})
-    void load()
+    const load = () => {
+      if (document.visibilityState !== 'visible') return
+      void api<{ unread: number }>('/admin/contacts/unread').then((d) => setCount(d.unread)).catch(() => {})
+    }
+    void api<{ unread: number }>('/admin/contacts/unread').then((d) => setCount(d.unread)).catch(() => {})
     const t = setInterval(load, 60_000)
-    return () => clearInterval(t)
+    document.addEventListener('visibilitychange', load)
+    return () => {
+      clearInterval(t)
+      document.removeEventListener('visibilitychange', load)
+    }
   }, [authed])
   return count
+}
+
+const BACKUP_KEY = 'rt-last-backup'
+const BACKUP_REMIND_DAYS = 14
+
+function isBackupOverdue(): boolean {
+  try {
+    const raw = localStorage.getItem(BACKUP_KEY)
+    if (!raw) return true
+    const ts = Date.parse(raw)
+    if (Number.isNaN(ts)) return true
+    return Date.now() - ts > BACKUP_REMIND_DAYS * 24 * 60 * 60 * 1000
+  } catch {
+    return false
+  }
 }
 
 interface Item { to: string; label: string; Icon: LucideIcon; end?: boolean }
@@ -37,7 +59,9 @@ const ALL = GROUPS.flatMap((g) => g.items)
 
 export default function AdminLayout() {
   const { authed, logout, profile, username, prefs, usingDefaults } = useAuth()
-  const { settings, saveError, saving, ready, newOrders, offline } = useStore()
+  const { settings, saveError, saving, ready, newOrders, offline, retryLoad, retrySave } = useStore()
+  const [backupDismissed, setBackupDismissed] = useState(false)
+  const backupOverdue = !backupDismissed && isBackupOverdue()
   const [toast, setToast] = useState<{ id: number; text: string } | null>(null)
   const { theme, setTheme } = useTheme()
   const menu = usePopover<HTMLButtonElement>()
@@ -115,10 +139,19 @@ export default function AdminLayout() {
       )}
       {/* Phase-1: offline / load-failed banner — editing is blocked until the server responds. */}
       {offline && (
-        <div className="sticky top-0 z-[60] flex items-center gap-3 bg-[#8a5a00] px-6 py-2.5 text-[13px] font-semibold text-white max-lg:px-4 max-md:gap-2 max-md:px-3 max-md:py-2 max-md:text-[12px]">
+        <div role="alert" className="sticky top-0 z-[60] flex items-center gap-3 bg-[#8a5a00] px-6 py-2.5 text-[13px] font-semibold text-white max-lg:px-4 max-md:flex-wrap max-md:gap-2 max-md:px-3 max-md:py-2 max-md:text-[12px]">
           <ShieldAlert size={16} aria-hidden className="shrink-0" />
-          <span>Server connection failed — catalogue editing is disabled. Reload the page to reconnect before making changes.</span>
-          <button type="button" onClick={() => window.location.reload()} className="ml-auto shrink-0 cursor-pointer rounded-lg border-0 bg-white/20 px-3 py-1 text-white hover:bg-white/30 max-md:ml-0">Reload →</button>
+          <span>Server connection failed — editing is disabled until reconnected.</span>
+          <button type="button" onClick={() => void retryLoad()} className="ml-auto shrink-0 cursor-pointer rounded-lg border-0 bg-white/20 px-3 py-1 text-white hover:bg-white/30 max-md:ml-0">Retry →</button>
+        </div>
+      )}
+      {!offline && !usingDefaults && backupOverdue && pathname !== '/admin/account' && (
+        <div className="flex items-center gap-3 bg-[#fdf0d5] px-6 py-2 text-[12.5px] font-semibold text-[#8a5a00] dark:bg-[#3f3218] dark:text-[#f0c56b] max-lg:px-4 lg:pl-[288px]">
+          <span>Download a fresh JSON backup from time to time (recommended every 14 days).</span>
+          <Link to="/admin/account" className="ml-auto shrink-0 rounded-lg bg-[#8a5a00]/15 px-3 py-1 text-[#8a5a00] no-underline hover:bg-[#8a5a00]/25 dark:bg-[#f0c56b]/20 dark:text-[#f0c56b]">Download backup →</Link>
+          <button type="button" onClick={() => setBackupDismissed(true)} aria-label="Dismiss backup reminder" className="cursor-pointer border-0 bg-transparent p-1 text-current opacity-70 hover:opacity-100">
+            <X size={15} aria-hidden />
+          </button>
         </div>
       )}
       {open && <div className="fixed inset-0 z-40 bg-black/50 lg:hidden" onClick={() => setOpen(false)} aria-hidden />}
@@ -249,11 +282,22 @@ export default function AdminLayout() {
         </header>
         <main className="p-6 max-lg:p-4 max-md:p-3">
           {saveError && (
-            <p role="alert" className="mb-4 rounded-xl bg-[#fdeaea] px-4 py-3 text-[13px] font-semibold text-[#c62f2c]">
-              Your last change could not be saved to the server ({saveError}). Check your connection. It will retry on your next edit.
-            </p>
+            <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#fdeaea] px-4 py-3 text-[13px] font-semibold text-[#c62f2c]">
+              <span>Your last change could not be saved to the server ({saveError}).</span>
+              <button type="button" disabled={saving} onClick={() => void retrySave()} className="cursor-pointer rounded-lg border-0 bg-[#c62f2c] px-3 py-1.5 text-[12px] font-semibold text-white hover:opacity-90 disabled:opacity-60">
+                {saving ? 'Retrying…' : 'Retry save'}
+              </button>
+            </div>
           )}
-          <Outlet />
+          {offline ? (
+            <div className="rounded-2xl border border-[#ececf0] bg-white p-8 text-center dark:border-[#45464c] dark:bg-[#34353a]">
+              <p className="m-0 text-[15px] font-bold text-ink">Editor unavailable while offline</p>
+              <p className="mb-4 mt-1 text-[13px] text-muted">Could not load catalogue state from the server. Editing controls are disabled so saved data cannot be overwritten.</p>
+              <button type="button" onClick={() => void retryLoad()} className="cursor-pointer rounded-full border-0 bg-brand px-5 py-2 text-[13px] font-semibold text-white hover:bg-brand-hover">Retry connection</button>
+            </div>
+          ) : (
+            <Outlet />
+          )}
         </main>
       </div>
 

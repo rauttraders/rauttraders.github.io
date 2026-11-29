@@ -2,16 +2,18 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useAuth } from '../admin/auth'
 import { useToast } from '../components/ui/Toast'
 import { defaultSettings } from '../data/company'
+import { flushPendingOrdersOnce } from '../hooks/usePendingOrders'
+import { upgradeRecentOrder } from '../hooks/useRecentOrders'
 import { api } from '../lib/api'
 import { imageFromStored, imageToStored, makeSampleOrders, seedLogoFor, slugify } from './seed'
 import type { Brand, Category, Order, OrderCustomerInfo, OrderItem, Product, Settings, Slide, StoreState } from './types'
 
 /**
- * All shared data lives on the Node server (server/index.mjs):
- *  - everyone loads the public catalogue from it;
- *  - customers' orders are posted to it;
- *  - the signed-in admin loads/edits everything and polls for new orders.
- * If the server can't be reached the storefront falls back to the built-in sample catalogue (read-only).
+ * All shared data lives in the Cloudflare Worker + D1 API (backend/):
+ *  - everyone loads the public catalogue from it (/api/public, edge-cached 30 s with stale fallback);
+ *  - customers' orders are posted to it (items + optional customer delivery details);
+ *  - the signed-in admin loads/edits everything and polls incrementally for new orders.
+ * If the server can't be reached, the storefront stays read-only and admin editing is blocked until connected.
  */
 
 function mergeSettings(saved: Partial<Settings> | null | undefined): Settings {
@@ -78,17 +80,23 @@ export interface NewOrder {
 export interface PlacedOrder {
   id: string
   total: number
+  createdAt: string
+  items: OrderItem[]
 }
 
 interface StoreApi extends StoreState {
   /** False until the first load from the server finishes. */
   ready: boolean
-  /** True when the server couldn't be reached (storefront shows sample data; ordering is disabled). */
+  /** True when the server couldn't be reached (storefront shows cached/sample view; admin editing disabled). */
   offline: boolean
   saving: boolean
   saveError: string
   /** Increments whenever new orders arrive while the admin is signed in. */
   newOrders: { seq: number; orders: Order[] }
+  /** Retry initial / offline load from the server. */
+  retryLoad: () => Promise<void>
+  /** Retry a failed catalogue save. */
+  retrySave: () => Promise<void>
   saveProduct: (p: Product) => void
   deleteProduct: (id: string) => void
   saveCategory: (c: Category) => void
@@ -102,8 +110,15 @@ interface StoreApi extends StoreState {
   updateSettings: (s: Settings) => void
   /** Customer: place an order on the server. Prices are re-checked there. */
   placeOrder: (o: NewOrder) => Promise<PlacedOrder>
+  /** Admin: manually add a customer order (safety net when D1 was unreachable during WhatsApp checkout). */
+  createManualOrder: (o: NewOrder) => Promise<Order>
   deleteOrder: (id: string) => void
+  /** Manual / periodic delta poll for new orders. */
   refreshOrders: () => Promise<void>
+  /** Full reload of the order ledger. */
+  refreshAllOrders: () => Promise<void>
+  /** Delete non-sample orders older than N months (returns deleted count). */
+  deleteOrdersOlderThan: (months: number) => Promise<number>
   loadSampleOrders: () => Promise<void>
   clearSampleOrders: () => Promise<void>
   resetAll: () => void
@@ -136,79 +151,103 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const loadedOk = useRef(false)
   /** Phase-3: ISO timestamp of the newest order we have; used by the delta poll. */
   const latestOrderTs = useRef<string | null>(null)
+  /** Explicit shrink confirmation flag — only set by resetAll(). */
+  const confirmShrinkRef = useRef(false)
+  /** Serialized autosave state so only one PUT runs at a time. */
+  const savingRef = useRef(false)
+  const queuedSaveRef = useRef<Omit<StoreState, 'orders'> | null>(null)
+  const latestCatRef = useRef(cat)
+  latestCatRef.current = cat
+  const pendingRetryRan = useRef(false)
 
-  // ---- load: public catalogue for visitors, full state for the signed-in admin
-  useEffect(() => {
-    if (authed === null) return
-    let alive = true
+  const runLoad = useCallback(async (isAuthed: boolean | null, isAlive: () => boolean) => {
+    if (isAuthed === null) return
     dirty.current = false
     loadedOk.current = false
     version.current = undefined
     known.current = null
     latestOrderTs.current = null
-    ;(async () => {
-      try {
-        let pub = await api<Catalogue & { seeded: boolean }>('/public')
-        if (!pub.seeded) {
-          // First run: initialise the server with an empty catalogue so the admin fills it in.
-          await api('/bootstrap', { body: toServer(emptyCatalogue()) }).catch(() => {})
-          pub = await api<Catalogue & { seeded: boolean }>('/public')
-        }
-        if (!alive) return
-        if (authed) {
-          // Phase-1: use allSettled so a failed /admin/orders load never resets the catalogue.
-          const [stateRes, ordersRes] = await Promise.allSettled([
-            api<Catalogue>('/admin/state'),
-            api<Order[]>('/admin/orders'),
-          ])
-          if (!alive) return
-          if (stateRes.status === 'rejected') {
-            // Could not load catalogue — stay in offline mode; do NOT touch cat with emptyCatalogue().
-            setOffline(true)
-            return
-          }
-          const data = stateRes.value
-          version.current = data.version
-          loadedOk.current = typeof data.version === 'number'
-          setCat(fromServer(data))
-          if (ordersRes.status === 'fulfilled') {
-            known.current = new Set(ordersRes.value.map((o) => o.id))
-            setOrders(ordersRes.value)
-            // Phase-3: seed the delta-poll cursor from the newest order we just loaded.
-            const newest = ordersRes.value.reduce<string | null>((max, o) => (!max || o.createdAt > max ? o.createdAt : max), null)
-            latestOrderTs.current = newest ?? new Date(0).toISOString()
-          }
-          // If orders failed we still have catalogue — just show empty order list for now.
-        } else {
-          setCat(fromServer(pub))
-          setOrders([])
-        }
-        setOffline(false)
-      } catch {
-        if (!alive) return
-        // Public fetch failed — offline for visitors; catalogue stays empty (no admin edit path).
-        setOffline(true)
-      } finally {
-        if (alive) setReady(true)
+    try {
+      let pub = await api<Catalogue & { seeded: boolean }>('/public')
+      if (!pub.seeded) {
+        // First run: initialise the server with an empty catalogue so the admin fills it in.
+        await api('/bootstrap', { body: toServer(emptyCatalogue()) }).catch(() => {})
+        pub = await api<Catalogue & { seeded: boolean }>('/public')
       }
-    })()
+      if (!isAlive()) return
+      if (isAuthed) {
+        // Load /admin/state and /admin/orders independently so a failed orders fetch never blanks the catalogue.
+        const [stateRes, ordersRes] = await Promise.allSettled([
+          api<Catalogue>('/admin/state'),
+          api<Order[]>('/admin/orders'),
+        ])
+        if (!isAlive()) return
+        if (stateRes.status === 'rejected') {
+          // Keep existing good data if any; do NOT overwrite with emptyCatalogue().
+          setOffline(true)
+          return
+        }
+        const data = stateRes.value
+        version.current = data.version
+        loadedOk.current = typeof data.version === 'number'
+        setCat(fromServer(data))
+        if (ordersRes.status === 'fulfilled') {
+          known.current = new Set(ordersRes.value.map((o) => o.id))
+          setOrders(ordersRes.value)
+          const newest = ordersRes.value.reduce<string | null>((max, o) => (!max || o.createdAt > max ? o.createdAt : max), null)
+          latestOrderTs.current = newest ?? new Date(0).toISOString()
+        }
+      } else {
+        setCat(fromServer(pub))
+        setOrders([])
+      }
+      setOffline(false)
+    } catch {
+      if (!isAlive()) return
+      setOffline(true)
+    } finally {
+      if (isAlive()) setReady(true)
+    }
+  }, [])
+
+  // ---- load: public catalogue for visitors, full state for the signed-in admin
+  useEffect(() => {
+    if (authed === null) return
+    let alive = true
+    void runLoad(authed, () => alive)
     return () => {
       alive = false
     }
-  }, [authed])
+  }, [authed, runLoad])
 
-  // ---- admin: save catalogue changes (debounced)
-  useEffect(() => {
-    // Phase-1: never fire autosave if the catalogue hasn't been cleanly loaded from the server.
-    if (!authed || !dirty.current || !loadedOk.current || typeof version.current !== 'number') return
-    const t = setTimeout(async () => {
+  const retryLoad = useCallback(async () => {
+    await runLoad(authed, () => true)
+  }, [authed, runLoad])
+
+  const flushSave = useCallback(
+    async (snapshot: Omit<StoreState, 'orders'>) => {
+      if (!authed || !loadedOk.current || typeof version.current !== 'number') return
+      if (savingRef.current) {
+        queuedSaveRef.current = snapshot
+        return
+      }
+      savingRef.current = true
       setSaving(true)
       try {
-        const out = await api<Pick<Catalogue, 'products' | 'brands' | 'slides' | 'version'>>('/admin/state', { method: 'PUT', body: { ...toServer(cat), version: version.current } })
-        dirty.current = false // only clear after success
+        const out = await api<Pick<Catalogue, 'products' | 'brands' | 'slides' | 'version'>>('/admin/state', {
+          method: 'PUT',
+          body: { ...toServer(snapshot), version: version.current, ...(confirmShrinkRef.current ? { confirmShrink: true } : {}) },
+        })
+        dirty.current = false // only clear after PUT succeeds
+        confirmShrinkRef.current = false
         if (out.version) version.current = out.version
         // Uploaded images came back as /uploads URLs; swap them in without triggering another save.
-        setCat((c) => ({ ...c, products: out.products.map((p) => ({ ...p, image: imageFromStored(p.image) })), brands: out.brands.map((b) => ({ ...b, logo: imageFromStored(b.logo) })), slides: out.slides.map((x) => ({ ...x, image: imageFromStored(x.image) })) }))
+        setCat((c) => ({
+          ...c,
+          products: out.products.map((p) => ({ ...p, image: imageFromStored(p.image) })),
+          brands: out.brands.map((b) => ({ ...b, logo: imageFromStored(b.logo) })),
+          slides: out.slides.map((x) => ({ ...x, image: imageFromStored(x.image) })),
+        }))
         setSaveError('')
         toast.success('Changes saved to server')
       } catch (e) {
@@ -216,11 +255,30 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         setSaveError(msg)
         toast.error(`Save failed: ${msg}`)
       } finally {
+        savingRef.current = false
         setSaving(false)
+        const nextSnapshot = queuedSaveRef.current
+        queuedSaveRef.current = null
+        if (nextSnapshot && dirty.current) {
+          void flushSave(nextSnapshot)
+        }
       }
+    },
+    [authed, toast],
+  )
+
+  // ---- admin: save catalogue changes (debounced 1500 ms, serialized)
+  useEffect(() => {
+    if (!authed || !dirty.current || !loadedOk.current || typeof version.current !== 'number') return
+    const t = setTimeout(() => {
+      void flushSave(cat)
     }, 1500)
     return () => clearTimeout(t)
-  }, [cat, authed, toast])
+  }, [cat, authed, flushSave])
+
+  const retrySave = useCallback(async () => {
+    await flushSave(latestCatRef.current)
+  }, [flushSave])
 
   const mutate = useCallback((fn: (c: Omit<StoreState, 'orders'>) => Omit<StoreState, 'orders'>) => {
     // Phase-1: block edits until the catalogue is confirmed loaded from the server.
@@ -233,7 +291,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [toast])
 
   // ---- admin: poll for new orders
-  /** Phase-3: delta poll — only fetches orders newer than the most-recently-seen timestamp. */
+  /** Full reload of the order ledger. */
+  const refreshAllOrders = useCallback(async () => {
+    if (!authed) return
+    const list = await api<Order[]>('/admin/orders')
+    setOrders(list)
+    if (known.current) {
+      const fresh = list.filter((o) => !known.current!.has(o.id))
+      if (fresh.length) setNewOrders((n) => ({ seq: n.seq + 1, orders: fresh }))
+    }
+    known.current = new Set(list.map((o) => o.id))
+    const newest = list.reduce<string | null>((max, o) => (!max || o.createdAt > max ? o.createdAt : max), null)
+    latestOrderTs.current = newest ?? new Date(0).toISOString()
+  }, [authed])
+
+  /** Phase-3: delta poll — only fetches orders at or newer than the most-recently-seen timestamp. */
   const refreshOrders = useCallback(async () => {
     if (!authed) return
     try {
@@ -241,7 +313,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const fresh = await api<Order[]>(`/admin/orders/since?ts=${encodeURIComponent(since)}`)
       if (fresh.length > 0) {
         setOrders((prev) => {
-          // Merge: deduplicate by id, keep sorted newest-first (the full list is already newest-first).
+          // Deduplicate by id because >= can return the boundary order again.
           const byId = new Map(prev.map((o) => [o.id, o]))
           for (const o of fresh) byId.set(o.id, o)
           return [...byId.values()].sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0))
@@ -249,7 +321,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const reallyNew = known.current ? fresh.filter((o) => !known.current!.has(o.id)) : fresh
         if (reallyNew.length) setNewOrders((n) => ({ seq: n.seq + 1, orders: reallyNew }))
         for (const o of fresh) known.current?.add(o.id)
-        // Advance cursor to the newest timestamp in the batch.
         const newestTs = fresh.reduce((max, o) => (o.createdAt > max ? o.createdAt : max), since)
         latestOrderTs.current = newestTs
       }
@@ -315,17 +386,53 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [cat.brands, cat.products, mutate],
   )
   const updateSettings = useCallback((settings: Settings) => mutate((c) => ({ ...c, settings })), [mutate])
-  const resetAll = useCallback(() => mutate(() => emptyCatalogue()), [mutate])
+  const resetAll = useCallback(() => {
+    confirmShrinkRef.current = true
+    mutate(() => emptyCatalogue())
+  }, [mutate])
 
   // ---- orders
   const placeOrder = useCallback(async (o: NewOrder): Promise<PlacedOrder> => {
-    // Only what was ordered is sent: product ids and quantities (plus optional customer details if provided). Prices come from the server's catalogue.
-    const r = await api<{ id: string; total: number }>('/orders', {
+    // Sends product ids, quantities, and optional customer contact details. Prices are computed server-side.
+    const r = await api<PlacedOrder>('/orders', {
       body: { items: o.items.map((i) => ({ id: i.id, qty: i.qty })), ...(o.customer ? { customer: o.customer } : {}) },
       headers: o.key ? { 'Idempotency-Key': o.key } : undefined,
     })
-    return { id: r.id, total: r.total }
+    return { id: r.id, total: r.total, createdAt: r.createdAt, items: r.items }
   }, [])
+
+  // ---- visitor: retry unsynced pending WhatsApp orders once per site visit
+  useEffect(() => {
+    if (!ready || offline || authed !== false || pendingRetryRan.current) return
+    pendingRetryRan.current = true
+    void flushPendingOrdersOnce({
+      place: (entry) => placeOrder({ key: entry.key, items: entry.items, customer: entry.customer }),
+      onUpgraded: (entry, res) => {
+        upgradeRecentOrder(entry.fallbackRef, {
+          id: res.id,
+          createdAt: res.createdAt,
+          items: res.items,
+          total: res.total,
+          ...(entry.customer ? { customer: entry.customer } : {}),
+          status: 'confirmed',
+        })
+      },
+    })
+  }, [ready, offline, authed, placeOrder])
+
+  const createManualOrder = useCallback(
+    async (o: NewOrder): Promise<Order> => {
+      const created = await api<Order>('/admin/orders', {
+        body: { items: o.items.map((i) => ({ id: i.id, qty: i.qty })), ...(o.customer ? { customer: o.customer } : {}) },
+      })
+      setOrders((prev) => [created, ...prev.filter((x) => x.id !== created.id)])
+      known.current?.add(created.id)
+      if (!latestOrderTs.current || created.createdAt > latestOrderTs.current) latestOrderTs.current = created.createdAt
+      toast.success(`Order ${created.id} added`)
+      return created
+    },
+    [toast],
+  )
 
   const deleteOrder = useCallback(
     (id: string) => {
@@ -334,10 +441,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         .then(() => toast.success(`Order ${id} deleted`))
         .catch((e) => {
           toast.error(`Could not delete order: ${(e as Error).message}`)
-          void refreshOrders()
+          void refreshAllOrders().catch(() => {})
         })
     },
-    [refreshOrders, toast],
+    [refreshAllOrders, toast],
+  )
+  const deleteOrdersOlderThan = useCallback(
+    async (months: number): Promise<number> => {
+      const res = await api<{ deleted: number }>(`/admin/orders/older-than?months=${encodeURIComponent(String(months))}`, {
+        method: 'DELETE',
+        body: {},
+      })
+      await refreshAllOrders().catch(() => {})
+      toast.success(`Deleted ${res.deleted} old order${res.deleted === 1 ? '' : 's'}`)
+      return res.deleted
+    },
+    [refreshAllOrders, toast],
   )
   const loadSampleOrders = useCallback(async () => {
     try {
@@ -345,6 +464,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const list = await api<Order[]>('/admin/orders/sample', { body: { orders: sample } })
       known.current = new Set(list.map((o) => o.id))
       setOrders(list)
+      const newest = list.reduce<string | null>((max, o) => (!max || o.createdAt > max ? o.createdAt : max), null)
+      if (newest) latestOrderTs.current = newest
       toast.success('Sample orders loaded')
     } catch (e) {
       toast.error(`Could not load sample orders: ${(e as Error).message}`)
@@ -369,8 +490,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         await api('/admin/restore', { body: JSON.parse(text) })
         const [data, list] = await Promise.all([api<Catalogue>('/admin/state'), api<Order[]>('/admin/orders')])
         version.current = data.version
+        loadedOk.current = typeof data.version === 'number'
         known.current = new Set(list.map((o) => o.id))
         setOrders(list)
+        const newest = list.reduce<string | null>((max, o) => (!max || o.createdAt > max ? o.createdAt : max), null)
+        latestOrderTs.current = newest ?? new Date(0).toISOString()
         setCat(fromServer(data))
         return null
       } catch (e) {
@@ -389,6 +513,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       saving,
       saveError,
       newOrders,
+      retryLoad,
+      retrySave,
       saveProduct,
       deleteProduct,
       saveCategory,
@@ -398,15 +524,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       deleteBrand,
       updateSettings,
       placeOrder,
+      createManualOrder,
       deleteOrder,
       refreshOrders,
+      refreshAllOrders,
+      deleteOrdersOlderThan,
       loadSampleOrders,
       clearSampleOrders,
       resetAll,
       exportJson,
       importJson,
     }),
-    [cat, orders, ready, offline, saving, saveError, newOrders, saveProduct, deleteProduct, saveCategory, deleteCategory, setSlides, saveBrand, deleteBrand, updateSettings, placeOrder, deleteOrder, refreshOrders, loadSampleOrders, clearSampleOrders, resetAll, exportJson, importJson],
+    [cat, orders, ready, offline, saving, saveError, newOrders, retryLoad, retrySave, saveProduct, deleteProduct, saveCategory, deleteCategory, setSlides, saveBrand, deleteBrand, updateSettings, placeOrder, createManualOrder, deleteOrder, refreshOrders, refreshAllOrders, deleteOrdersOlderThan, loadSampleOrders, clearSampleOrders, resetAll, exportJson, importJson],
   )
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

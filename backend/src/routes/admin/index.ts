@@ -4,10 +4,10 @@ import { audit, recentAudit } from '../../db/audit'
 import { assertNotLocked, clearAttempts, registerFailure } from '../../db/attempts'
 import { readCatalogue, writeCatalogue } from '../../db/catalogue'
 import { externalizeImages } from '../../db/images'
-import { clearSampleOrders, deleteOrder, importOrders, listOrders, listOrdersSince, wipeOrders } from '../../db/orders'
+import { clearSampleOrders, deleteOrder, deleteOrdersOlderThan, importOrders, listOrders, listOrdersSince, placeOrder, wipeOrders } from '../../db/orders'
 import { createSession, endOtherSessions, endSession, SESSION_MS } from '../../db/sessions'
 import type { AdminRow, AppEnv, Env } from '../../env'
-import { cleanCatalogue, cleanImportOrders } from '../../lib/clean'
+import { cleanCatalogue, cleanImportOrders, cleanOrderCustomer, cleanOrderLines } from '../../lib/clean'
 import { dummyHash, hashPassword, iterationsFrom, needsRehash, verifyPassword } from '../../lib/crypto'
 import { HttpError, str } from '../../lib/http'
 import { cleanImageRef, cleanText, emailProblem, passwordProblem, usernameProblem } from '../../lib/validate'
@@ -155,18 +155,40 @@ adminRoutes.get('/state', async (c) => c.json(await readCatalogue(c.env.DB, fals
 
 adminRoutes.put('/state', async (c) => {
   const raw = await c.req.json().catch(() => null)
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new HttpError(400, 'Invalid catalogue data')
   // The page says which version of the shop data it started from; if someone saved in between, the save is refused (409).
-  const sent = (raw as { version?: unknown } | null)?.version
+  const sent = (raw as { version?: unknown }).version
   // Phase-1: require a numeric version. Missing version means the panel never finished loading — refuse with 428.
-  if (sent === undefined || sent === null) throw new HttpError(428, 'Reload the admin panel before saving. (No catalogue version was sent.)')
+  if (sent === undefined || sent === null) throw new HttpError(428, 'Reload the admin panel before saving.')
   if (typeof sent !== 'number' || !Number.isInteger(sent) || sent < 1) throw new HttpError(400, 'Invalid version.')
   const catalogue = cleanCatalogue(raw)
+
+  // Phase-1 shrink guard: refuse accidental bulk wipes unless the user explicitly clicked reset (confirmShrink: true).
+  const confirmShrink = (raw as { confirmShrink?: unknown }).confirmShrink === true
+  if (!confirmShrink) {
+    const [pRow, cRow, bRow] = await c.env.DB.batch([
+      c.env.DB.prepare('SELECT COUNT(*) AS n FROM products'),
+      c.env.DB.prepare('SELECT COUNT(*) AS n FROM categories'),
+      c.env.DB.prepare('SELECT COUNT(*) AS n FROM brands'),
+    ])
+    const curProds = (pRow.results[0] as { n: number } | undefined)?.n ?? 0
+    const curCats = (cRow.results[0] as { n: number } | undefined)?.n ?? 0
+    const curBrands = (bRow.results[0] as { n: number } | undefined)?.n ?? 0
+    if (
+      (curProds >= 5 && catalogue.products.length < curProds * 0.5) ||
+      (curCats >= 3 && catalogue.categories.length < curCats * 0.5) ||
+      (curBrands >= 3 && catalogue.brands.length < curBrands * 0.5)
+    ) {
+      throw new HttpError(409, 'This save would remove more than half your catalogue. Reload the page or confirm reset before continuing.')
+    }
+  }
+
   const refs = await externalizeImages(c.env.DB, [...catalogue.products.map((p) => p.image), ...catalogue.brands.map((b) => b.logo), ...catalogue.slides.map((s) => s.image)])
   let i = 0
   for (const p of catalogue.products) p.image = refs[i++]
   for (const b of catalogue.brands) b.logo = refs[i++]
   for (const s of catalogue.slides) s.image = refs[i++]
-  const version = await writeCatalogue(c.env.DB, catalogue, sent as number | undefined)
+  const version = await writeCatalogue(c.env.DB, catalogue, sent)
   purgePublicCache(c)
   await audit(c.env.DB, c.get('admin').username, 'catalogue.save', `${catalogue.products.length} products`)
   // Uploaded pictures come back as /uploads/<id> links so the panel can swap them in, plus the new version number.
@@ -176,11 +198,22 @@ adminRoutes.put('/state', async (c) => {
 // ───────────── orders (the ledger) ─────────────
 adminRoutes.get('/orders', async (c) => c.json(await listOrders(c.env.DB)))
 
-// Phase-3: delta poll — returns only orders newer than ?ts=<ISO>. MUST be before /orders/:id.
+// Phase-3: delta poll — returns only orders at or newer than ?ts=<ISO>. MUST be before /orders/:id.
 adminRoutes.get('/orders/since', async (c) => {
   const ts = c.req.query('ts')
-  if (!ts || Number.isNaN(Date.parse(ts))) throw new HttpError(400, 'Missing or invalid ?ts= parameter (ISO 8601 required).')
-  return c.json(await listOrdersSince(c.env.DB, ts))
+  const parsed = ts ? Date.parse(ts) : Number.NaN
+  if (!ts || Number.isNaN(parsed)) throw new HttpError(400, 'Missing or invalid ?ts= parameter (ISO 8601 required).')
+  return c.json(await listOrdersSince(c.env.DB, new Date(parsed).toISOString()))
+})
+
+// Phase-4: manual order creation by admin (safety net if D1 was down while WhatsApp order was received).
+adminRoutes.post('/orders', async (c) => {
+  const b = await bodyOf(c)
+  const lines = cleanOrderLines(b.items)
+  const customer = cleanOrderCustomer(b.customer)
+  const placed = await placeOrder(c.env.DB, lines, undefined, customer)
+  await audit(c.env.DB, c.get('admin').username, 'order.manual', placed.id)
+  return c.json({ id: placed.id, total: placed.total, createdAt: placed.createdAt, items: placed.items, ...(customer ? { customer } : {}) }, 201)
 })
 
 adminRoutes.post('/orders/sample', async (c) => {
@@ -194,6 +227,21 @@ adminRoutes.delete('/orders/sample', async (c) => {
   await clearSampleOrders(c.env.DB)
   await audit(c.env.DB, c.get('admin').username, 'orders.sample.clear')
   return c.json(await listOrders(c.env.DB))
+})
+
+// Phase-5: manual retention purge (export backup first in UI; deletes non-sample orders older than N months).
+// MUST come before /orders/:id.
+adminRoutes.delete('/orders/older-than', async (c) => {
+  const monthsRaw = Number(c.req.query('months'))
+  if (!Number.isInteger(monthsRaw) || monthsRaw < 1 || monthsRaw > 120) {
+    throw new HttpError(400, 'Specify months as a whole number between 1 and 120.')
+  }
+  const cutoff = new Date()
+  cutoff.setUTCMonth(cutoff.getUTCMonth() - monthsRaw)
+  const cutoffIso = cutoff.toISOString()
+  const deleted = await deleteOrdersOlderThan(c.env.DB, cutoffIso)
+  await audit(c.env.DB, c.get('admin').username, 'orders.purge', `${deleted} orders older than ${monthsRaw} months`)
+  return c.json({ ok: true, deleted, cutoff: cutoffIso })
 })
 
 // (must come after /orders/sample, otherwise "sample" would be read as an order number)
