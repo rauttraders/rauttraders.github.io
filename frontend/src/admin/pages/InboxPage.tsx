@@ -16,6 +16,7 @@ import { api } from '../../lib/api'
 import { useConfirm } from '../../components/ui/ConfirmDialog'
 import { InboxSkeleton } from '../../components/ui/Skeleton'
 import { useToast } from '../../components/ui/Toast'
+import { useAdminI18n } from '../../i18n/adminTranslations'
 import { btnSoft, Card, PanelHeader } from '../ui/Card'
 
 // ── Types ──────────────────────────────────────────────────────────────────────
@@ -64,6 +65,7 @@ function MessageCard({
   onDelete: (id: number) => void
   showArchived: boolean
 }) {
+  const { ta } = useAdminI18n()
   return (
     <div
       className={`group relative flex gap-4 rounded-xl border p-4 transition-colors max-md:gap-3 max-md:p-3 ${
@@ -120,7 +122,7 @@ function MessageCard({
               onClick={() => onMarkRead(msg.id)}
               className="flex h-7 items-center gap-1.5 rounded-lg border border-[#d8d8df] bg-white px-2.5 text-[12px] font-semibold text-ink transition-colors hover:bg-brand/5 hover:border-brand/40 dark:border-[#55565d] dark:bg-[#34353a] dark:hover:bg-brand/10"
             >
-              <CheckCheck size={13} aria-hidden /> Mark read
+              <CheckCheck size={13} aria-hidden /> {ta('markRead')}
             </button>
           )}
           <button
@@ -129,14 +131,14 @@ function MessageCard({
             className="flex h-7 items-center gap-1.5 rounded-lg border border-[#d8d8df] bg-white px-2.5 text-[12px] font-semibold text-ink transition-colors hover:bg-brand/5 hover:border-brand/40 dark:border-[#55565d] dark:bg-[#34353a] dark:hover:bg-brand/10"
           >
             {showArchived ? <ArchiveRestore size={13} aria-hidden /> : <Archive size={13} aria-hidden />}
-            {showArchived ? 'Restore' : 'Archive'}
+            {showArchived ? ta('restoreBtn') : ta('archiveBtn')}
           </button>
           <button
             type="button"
             onClick={() => onDelete(msg.id)}
             className="flex h-7 items-center gap-1.5 rounded-lg border border-transparent px-2.5 text-[12px] font-semibold text-[#c62f2c] transition-colors hover:bg-[#fdeaea] dark:text-[#ff8a87] dark:hover:bg-[#4a2f2f]"
           >
-            <Trash2 size={13} aria-hidden /> Delete
+            <Trash2 size={13} aria-hidden /> {ta('deleteBtn')}
           </button>
           <span className="ml-auto text-[11px] text-muted">#{msg.id}</span>
         </div>
@@ -148,6 +150,7 @@ function MessageCard({
 // ── Main page ──────────────────────────────────────────────────────────────────
 
 export default function InboxPage() {
+  const { ta } = useAdminI18n()
   const [messages, setMessages] = useState<ContactMessage[]>([])
   const [unread, setUnread] = useState(0)
   const [showArchived, setShowArchived] = useState(false)
@@ -232,9 +235,9 @@ export default function InboxPage() {
   const handleDelete = async (id: number) => {
     const go = await confirm({
       tone: 'danger',
-      title: 'Delete this message?',
-      message: 'This cannot be undone.',
-      confirmLabel: 'Delete',
+      title: ta('deleteMsgTitle'),
+      message: ta('deleteMsgMsg'),
+      confirmLabel: ta('deleteBtn'),
     })
     if (!go) return
     try {
@@ -256,7 +259,7 @@ export default function InboxPage() {
     <>
       {hasUnread && !showArchived && (
         <button type="button" className={`${btnSoft} !h-9`} onClick={() => void handleMarkAllRead()}>
-          Mark all read <span aria-hidden className="h-4 w-px shrink-0 bg-current opacity-30" /> <CheckCheck size={15} aria-hidden />
+          {ta('markAllRead')} <span aria-hidden className="h-4 w-px shrink-0 bg-current opacity-30" /> <CheckCheck size={15} aria-hidden />
         </button>
       )}
       <button
@@ -264,13 +267,13 @@ export default function InboxPage() {
         className={`${btnSoft} !h-9`}
         onClick={() => setShowArchived((v) => !v)}
       >
-        {showArchived ? 'Inbox' : 'Archive'}
+        {showArchived ? ta('inboxTitle') : ta('archiveBtn')}
         <span aria-hidden className="h-4 w-px shrink-0 bg-current opacity-30" />
         {showArchived ? <Inbox size={15} aria-hidden /> : <Archive size={15} aria-hidden />}
       </button>
       <button
         type="button"
-        title="Refresh"
+        title={ta('refreshBtn')}
         className={`${btnSoft} !h-9 !w-9 !px-0`}
         onClick={() => void load()}
         disabled={loading}
@@ -285,13 +288,13 @@ export default function InboxPage() {
       <Card>
         <PanelHeader
           icon={Inbox}
-          title="Inbox"
+          title={ta('inboxTitle')}
           subtitle={
             showArchived
-              ? 'Archived messages'
+              ? ta('archivedMessages')
               : unread > 0
-              ? `${unread} unread message${unread !== 1 ? 's' : ''}`
-              : 'All messages from your contact form'
+              ? ta('unreadCountSub', { n: unread, word: unread === 1 ? ta('messageSingular') : ta('messagesPlural') })
+              : ta('allContactSub')
           }
           action={<div className="flex items-center gap-2 max-md:hidden">{actions}</div>}
           className="md:mb-0 md:border-b-0 md:pb-0"
@@ -316,12 +319,10 @@ export default function InboxPage() {
           </span>
           <div>
             <p className="m-0 text-[15px] font-bold text-ink">
-              {showArchived ? 'No archived messages' : 'No messages yet'}
+              {showArchived ? ta('noArchivedMsgs') : ta('noMsgsYet')}
             </p>
             <p className="m-0 mt-1 text-[13px] text-muted">
-              {showArchived
-                ? 'Archived messages from your inbox will appear here.'
-                : 'When visitors fill in the contact form on your website, their messages will appear here.'}
+              {showArchived ? ta('noArchivedHint') : ta('noMsgsHint')}
             </p>
           </div>
         </div>
@@ -332,7 +333,7 @@ export default function InboxPage() {
             <div className="flex items-center gap-2 px-1">
               <Circle size={8} className="fill-brand text-brand" aria-hidden />
               <span className="text-[12px] font-bold uppercase tracking-wide text-brand">
-                {unread} unread
+                {ta('unreadBadge', { n: unread })}
               </span>
             </div>
           )}

@@ -1,15 +1,17 @@
-import { BadgeCheck, ChevronDown, ExternalLink, GalleryHorizontal, Inbox, MessageSquareText, ShieldAlert, UserCog, LayoutDashboard, LogOut, Menu, Moon, Package, Palette, ReceiptText, Settings, Sun, Tags, X, type LucideIcon } from 'lucide-react'
+import { BadgeCheck, ChevronDown, ExternalLink, GalleryHorizontal, Inbox, Languages, MessageSquareText, ShieldAlert, UserCog, LayoutDashboard, LogOut, Menu, Moon, Package, Palette, ReceiptText, Settings, Sun, Tags, X, type LucideIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, NavLink, Navigate, Outlet, useLocation } from 'react-router-dom'
 import logo from '../assets/logo.png'
 import { useTheme } from '../hooks/useTheme'
+import { useAdminI18n, type AdminTranslationKey } from '../i18n/adminTranslations'
 import { useStore } from '../store/StoreContext'
 import { AdminSkeleton } from '../components/ui/Skeleton'
 import { inr } from './analytics'
 import { useAuth } from './auth'
 import { usePopover } from './ui/usePopover'
 import Avatar from './ui/Avatar'
+import LanguagePills from './ui/LanguagePills'
 import { api } from '../lib/api'
 
 /** Poll for unread contact messages count (paused while the tab is hidden; refreshes when visible). */
@@ -47,19 +49,20 @@ function isBackupOverdue(): boolean {
   }
 }
 
-interface Item { to: string; label: string; Icon: LucideIcon; end?: boolean }
-const GROUPS: { title: string; items: Item[] }[] = [
-  { title: 'Overview', items: [{ to: '/admin', label: 'Dashboard', Icon: LayoutDashboard, end: true }] },
-  { title: 'Sales', items: [{ to: '/admin/orders', label: 'Orders', Icon: ReceiptText }, { to: '/admin/inbox', label: 'Inbox', Icon: Inbox }] },
-  { title: 'Catalog', items: [{ to: '/admin/products', label: 'Products', Icon: Package }, { to: '/admin/categories', label: 'Categories', Icon: Tags }, { to: '/admin/brands', label: 'Brands', Icon: BadgeCheck }] },
-  { title: 'Website', items: [{ to: '/admin/slider', label: 'Hero slider', Icon: GalleryHorizontal }, { to: '/admin/whatsapp', label: 'WhatsApp message', Icon: MessageSquareText }, { to: '/admin/settings', label: 'Site settings', Icon: Settings }] },
-  { title: 'Account', items: [{ to: '/admin/account', label: 'My account', Icon: UserCog }] },
+interface Item { to: string; key: AdminTranslationKey; Icon: LucideIcon; end?: boolean }
+const GROUPS: { key: AdminTranslationKey; items: Item[] }[] = [
+  { key: 'groupOverview', items: [{ to: '/admin', key: 'navDashboard', Icon: LayoutDashboard, end: true }] },
+  { key: 'groupSales', items: [{ to: '/admin/orders', key: 'navOrders', Icon: ReceiptText }, { to: '/admin/inbox', key: 'navInbox', Icon: Inbox }] },
+  { key: 'groupCatalog', items: [{ to: '/admin/products', key: 'navProducts', Icon: Package }, { to: '/admin/categories', key: 'navCategories', Icon: Tags }, { to: '/admin/brands', key: 'navBrands', Icon: BadgeCheck }] },
+  { key: 'groupWebsite', items: [{ to: '/admin/slider', key: 'navSlider', Icon: GalleryHorizontal }, { to: '/admin/whatsapp', key: 'navWhatsapp', Icon: MessageSquareText }, { to: '/admin/settings', key: 'navSettings', Icon: Settings }] },
+  { key: 'groupAccount', items: [{ to: '/admin/account', key: 'navAccount', Icon: UserCog }] },
 ]
 const ALL = GROUPS.flatMap((g) => g.items)
 
 export default function AdminLayout() {
   const { authed, logout, profile, username, prefs, usingDefaults } = useAuth()
   const { settings, saveError, saving, ready, newOrders, offline, retryLoad, retrySave } = useStore()
+  const { ta } = useAdminI18n()
   const [backupDismissed, setBackupDismissed] = useState(false)
   const backupOverdue = !backupDismissed && isBackupOverdue()
   const [toast, setToast] = useState<{ id: number; text: string } | null>(null)
@@ -75,7 +78,10 @@ export default function AdminLayout() {
   useEffect(() => {
     if (!newOrders.seq) return
     const n = newOrders.orders.length
-    setToast({ id: newOrders.seq, text: n === 1 ? `New order ${newOrders.orders[0].id} (${inr(newOrders.orders[0].total)})` : `${n} new orders just came in` })
+    setToast({
+      id: newOrders.seq,
+      text: n === 1 ? ta('newOrderOne', { id: newOrders.orders[0].id, total: inr(newOrders.orders[0].total) }) : ta('newOrdersMany', { n }),
+    })
     try {
       const ctx = new AudioContext()
       const o = ctx.createOscillator()
@@ -125,7 +131,8 @@ export default function AdminLayout() {
     return <Navigate to="/admin/account" replace />
   }
 
-  const current = ALL.find((n) => (n.end ? pathname === n.to : pathname.startsWith(n.to)))?.label ?? 'Admin'
+  const currentItem = ALL.find((n) => (n.end ? pathname === n.to : pathname.startsWith(n.to)))
+  const current = currentItem ? ta(currentItem.key) : 'Admin'
 
   return (
     <div className="min-h-screen bg-[#f4f4f7] dark:bg-[#26272b]">
@@ -133,22 +140,22 @@ export default function AdminLayout() {
       {usingDefaults && (
         <div className="sticky top-0 z-[60] flex items-center gap-3 bg-[#c62f2c] px-6 py-2.5 text-[13px] font-semibold text-white max-lg:px-4 max-md:flex-wrap max-md:gap-2 max-md:px-3 max-md:py-2 max-md:text-[12px]">
           <ShieldAlert size={16} aria-hidden className="shrink-0" />
-          <span>You are using a temporary password. Change it now to secure your admin panel.</span>
-          <Link to="/admin/account" className="ml-auto shrink-0 rounded-lg bg-white/20 px-3 py-1 text-white no-underline hover:bg-white/30 max-md:ml-0">Change password →</Link>
+          <span>{ta('tempPassBanner')}</span>
+          <Link to="/admin/account" className="ml-auto shrink-0 rounded-lg bg-white/20 px-3 py-1 text-white no-underline hover:bg-white/30 max-md:ml-0">{ta('changePasswordLink')}</Link>
         </div>
       )}
       {/* Phase-1: offline / load-failed banner — editing is blocked until the server responds. */}
       {offline && (
         <div role="alert" className="sticky top-0 z-[60] flex items-center gap-3 bg-[#8a5a00] px-6 py-2.5 text-[13px] font-semibold text-white max-lg:px-4 max-md:flex-wrap max-md:gap-2 max-md:px-3 max-md:py-2 max-md:text-[12px]">
           <ShieldAlert size={16} aria-hidden className="shrink-0" />
-          <span>Server connection failed — editing is disabled until reconnected.</span>
-          <button type="button" onClick={() => void retryLoad()} className="ml-auto shrink-0 cursor-pointer rounded-lg border-0 bg-white/20 px-3 py-1 text-white hover:bg-white/30 max-md:ml-0">Retry →</button>
+          <span>{ta('offlineBanner')}</span>
+          <button type="button" onClick={() => void retryLoad()} className="ml-auto shrink-0 cursor-pointer rounded-lg border-0 bg-white/20 px-3 py-1 text-white hover:bg-white/30 max-md:ml-0">{ta('retryBtn')}</button>
         </div>
       )}
       {!offline && !usingDefaults && backupOverdue && pathname !== '/admin/account' && (
         <div className="flex items-center gap-3 bg-[#fdf0d5] px-6 py-2 text-[12.5px] font-semibold text-[#8a5a00] dark:bg-[#3f3218] dark:text-[#f0c56b] max-lg:px-4 lg:pl-[288px]">
-          <span>Download a fresh JSON backup from time to time (recommended every 14 days).</span>
-          <Link to="/admin/account" className="ml-auto shrink-0 rounded-lg bg-[#8a5a00]/15 px-3 py-1 text-[#8a5a00] no-underline hover:bg-[#8a5a00]/25 dark:bg-[#f0c56b]/20 dark:text-[#f0c56b]">Download backup →</Link>
+          <span>{ta('backupRemindBanner')}</span>
+          <Link to="/admin/account" className="ml-auto shrink-0 rounded-lg bg-[#8a5a00]/15 px-3 py-1 text-[#8a5a00] no-underline hover:bg-[#8a5a00]/25 dark:bg-[#f0c56b]/20 dark:text-[#f0c56b]">{ta('downloadBackupLink')}</Link>
           <button type="button" onClick={() => setBackupDismissed(true)} aria-label="Dismiss backup reminder" className="cursor-pointer border-0 bg-transparent p-1 text-current opacity-70 hover:opacity-100">
             <X size={15} aria-hidden />
           </button>
@@ -161,7 +168,7 @@ export default function AdminLayout() {
           <img src={logo} alt="" className="logo-outline h-9 w-auto object-contain" />
           <div className="min-w-0 flex-1 leading-tight">
             <p className="m-0 truncate text-[15px] font-extrabold text-ink">{settings.business.name}</p>
-            <p className="m-0 text-[11px] font-semibold text-muted">Admin panel</p>
+            <p className="m-0 text-[11px] font-semibold text-muted">{ta('adminPanel')}</p>
           </div>
           <button type="button" aria-label="Close menu" onClick={() => setOpen(false)} className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-ink lg:hidden">
             <X size={18} aria-hidden />
@@ -170,16 +177,16 @@ export default function AdminLayout() {
 
         <nav aria-label="Admin" className="flex-1 overflow-y-auto px-3 py-4">
           {GROUPS.map((g) => (
-            <div key={g.title} className="mb-5">
-              <p className="m-0 mb-1.5 px-3 text-[11px] font-bold uppercase tracking-[0.12em] text-muted">{g.title}</p>
-              {g.items.map(({ to, label, Icon, end }) => (
+            <div key={g.key} className="mb-5">
+              <p className="m-0 mb-1.5 px-3 text-[11px] font-bold uppercase tracking-[0.12em] text-muted">{ta(g.key)}</p>
+              {g.items.map(({ to, key: itemKey, Icon, end }) => (
                 <NavLink key={to} to={to} end={end} className={({ isActive }) => `group mb-0.5 flex items-center gap-3 rounded-xl p-1.5 pr-3 text-[14px] font-semibold no-underline transition-colors ${isActive ? 'bg-brand/10 text-brand dark:bg-brand/20' : 'text-ink hover:bg-black/5 dark:hover:bg-white/5'}`}>
                   {({ isActive }) => (
                     <>
                       <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] transition-colors ${isActive ? 'bg-brand text-white shadow-[0_4px_10px_rgba(239,83,80,0.4)]' : 'bg-black/5 text-muted group-hover:text-brand dark:bg-white/10'}`}>
                         <Icon size={18} aria-hidden />
                       </span>
-                      {label}
+                      {ta(itemKey)}
                       {/* Unread badge on Inbox */}
                       {to === '/admin/inbox' && unreadMessages > 0 && (
                         <span className="ml-auto flex h-5 min-w-5 items-center justify-center rounded-full bg-brand px-1.5 text-[11px] font-bold text-white">
@@ -196,7 +203,7 @@ export default function AdminLayout() {
 
         <div className="shrink-0 border-t border-[#ececf0] p-3 dark:border-[#45464c]">
           <Link to="/" className="flex h-10 items-center justify-center gap-2 rounded-xl bg-brand/10 text-[13px] font-semibold text-brand no-underline transition-colors hover:bg-brand hover:text-white dark:bg-brand/20">
-            <ExternalLink size={15} aria-hidden /> View store
+            <ExternalLink size={15} aria-hidden /> {ta('viewStore')}
           </Link>
         </div>
       </aside>
@@ -249,13 +256,19 @@ export default function AdminLayout() {
                   </div>
                   <div className="border-b border-[#ececf0] p-2 dark:border-[#45464c]">
                     <Link to="/admin/account" role="menuitem" onClick={() => menu.setOpen(false)} className="flex h-10 w-full items-center gap-2.5 rounded-xl px-3 text-[13px] font-semibold text-ink no-underline transition-colors hover:bg-black/5 dark:hover:bg-white/10">
-                      <UserCog size={16} aria-hidden className="text-brand" /> My account
+                      <UserCog size={16} aria-hidden className="text-brand" /> {ta('navAccount')}
                     </Link>
+                  </div>
+                  <div className="border-b border-[#ececf0] px-4 py-3 dark:border-[#45464c]">
+                    <p className="m-0 mb-2 flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.1em] text-muted">
+                      <Languages size={13} aria-hidden className="text-brand" /> {ta('language')}
+                    </p>
+                    <LanguagePills compact />
                   </div>
                   <div className="px-4 py-3">
                     <div className="flex items-center gap-2.5">
                       <Palette size={16} aria-hidden className="shrink-0 text-brand" />
-                      <span id="theme-label" className="flex-1 text-[13px] font-semibold text-ink">{theme === 'dark' ? 'Dark mode' : 'Light mode'}</span>
+                      <span id="theme-label" className="flex-1 text-[13px] font-semibold text-ink">{theme === 'dark' ? ta('darkMode') : ta('lightMode')}</span>
                       <button
                         type="button"
                         role="switch"
@@ -272,7 +285,7 @@ export default function AdminLayout() {
                   </div>
                   <div className="border-t border-[#ececf0] p-2 dark:border-[#45464c]">
                     <button type="button" role="menuitem" onClick={logout} className="flex h-10 w-full cursor-pointer items-center gap-2.5 rounded-xl border-0 bg-transparent px-3 text-left text-[13px] font-semibold text-[#c62f2c] transition-colors hover:bg-[#fdeaea] dark:text-[#ff8a87] dark:hover:bg-[#4a2f2f]">
-                      <LogOut size={16} aria-hidden /> Sign out
+                      <LogOut size={16} aria-hidden /> {ta('signOut')}
                     </button>
                   </div>
                 </div>,
@@ -283,17 +296,17 @@ export default function AdminLayout() {
         <main className="p-6 max-lg:p-4 max-md:p-3">
           {saveError && (
             <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#fdeaea] px-4 py-3 text-[13px] font-semibold text-[#c62f2c]">
-              <span>Your last change could not be saved to the server ({saveError}).</span>
+              <span>{ta('saveErrorPrefix')} ({saveError}).</span>
               <button type="button" disabled={saving} onClick={() => void retrySave()} className="cursor-pointer rounded-lg border-0 bg-[#c62f2c] px-3 py-1.5 text-[12px] font-semibold text-white hover:opacity-90 disabled:opacity-60">
-                {saving ? 'Retrying…' : 'Retry save'}
+                {saving ? ta('retrying') : ta('retrySave')}
               </button>
             </div>
           )}
           {offline ? (
             <div className="rounded-2xl border border-[#ececf0] bg-white p-8 text-center dark:border-[#45464c] dark:bg-[#34353a]">
-              <p className="m-0 text-[15px] font-bold text-ink">Editor unavailable while offline</p>
-              <p className="mb-4 mt-1 text-[13px] text-muted">Could not load catalogue state from the server. Editing controls are disabled so saved data cannot be overwritten.</p>
-              <button type="button" onClick={() => void retryLoad()} className="cursor-pointer rounded-full border-0 bg-brand px-5 py-2 text-[13px] font-semibold text-white hover:bg-brand-hover">Retry connection</button>
+              <p className="m-0 text-[15px] font-bold text-ink">{ta('editorOfflineTitle')}</p>
+              <p className="mb-4 mt-1 text-[13px] text-muted">{ta('editorOfflineSub')}</p>
+              <button type="button" onClick={() => void retryLoad()} className="cursor-pointer rounded-full border-0 bg-brand px-5 py-2 text-[13px] font-semibold text-white hover:bg-brand-hover">{ta('retryConnection')}</button>
             </div>
           ) : (
             <Outlet />
@@ -301,12 +314,12 @@ export default function AdminLayout() {
         </main>
       </div>
 
-      {saving && <span className="fixed bottom-4 left-1/2 z-[60] -translate-x-1/2 rounded-full border border-[#e3e3e8] bg-white px-4 py-2 text-[12px] font-semibold text-ink shadow-[0_6px_18px_rgba(0,0,0,0.12)] dark:border-[#45464c] dark:bg-[#34353a] lg:ml-[132px]">Saving…</span>}
+      {saving && <span className="fixed bottom-4 left-1/2 z-[60] -translate-x-1/2 rounded-full border border-[#e3e3e8] bg-white px-4 py-2 text-[12px] font-semibold text-ink shadow-[0_6px_18px_rgba(0,0,0,0.12)] dark:border-[#45464c] dark:bg-[#34353a] lg:ml-[132px]">{ta('saving')}</span>}
       {toast && (
         <div role="status" className="fixed bottom-5 right-5 z-[120] flex max-w-[380px] items-stretch rounded-2xl border border-[#f6c9c7] bg-[#fff1f0] text-ink shadow-[0_12px_32px_rgba(239,83,80,0.28)] dark:border-[#45464c] dark:bg-[#34353a] dark:shadow-[0_12px_32px_rgba(0,0,0,0.5)] max-lg:left-1/2 max-lg:right-auto max-lg:w-[calc(100vw-24px)] max-lg:-translate-x-1/2">
           <Link to="/admin/orders" onClick={() => setToast(null)} className="flex min-w-0 flex-1 items-center gap-3 py-3 pl-4 pr-2 text-ink no-underline">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand text-white shadow-[0_4px_10px_rgba(239,83,80,0.4)]"><ReceiptText size={17} aria-hidden /></span>
-            <span className="min-w-0 text-[13px] font-semibold leading-snug">{toast.text}<span className="block text-[11px] font-normal text-muted">Click to open Orders</span></span>
+            <span className="min-w-0 text-[13px] font-semibold leading-snug">{toast.text}<span className="block text-[11px] font-normal text-muted">{ta('clickToOpenOrders')}</span></span>
           </Link>
           <button type="button" aria-label="Dismiss notification" title="Dismiss" onClick={() => setToast(null)} className="m-1.5 flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center self-start rounded-full border-0 bg-transparent text-muted transition-colors hover:bg-black/10 hover:text-ink dark:hover:bg-white/10">
             <X size={16} aria-hidden />

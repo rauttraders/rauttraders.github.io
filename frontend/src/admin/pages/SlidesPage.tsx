@@ -8,10 +8,12 @@ import ImageCropDialog from '../ui/ImageCropDialog'
 import { Card, PanelHeader, btnPrimary, btnSoft, iconBtn } from '../ui/Card'
 import { TextInput } from '../ui/Inputs'
 import Modal from '../ui/Modal'
+import { useAdminI18n } from '../../i18n/adminTranslations'
 
 const MAX_SLIDES = 8
 
 function SlideForm({ initial, onSave, onClose }: { initial: Slide | null; onSave: (s: Slide) => void; onClose: () => void }) {
+  const { ta } = useAdminI18n()
   const [title, setTitle] = useState(initial?.title ?? '')
   const [image, setImage] = useState(initial?.image ?? '')
   const [cropSrc, setCropSrc] = useState<File | string | null>(null)
@@ -26,28 +28,28 @@ function SlideForm({ initial, onSave, onClose }: { initial: Slide | null; onSave
   }
 
   return (
-    <Modal title={initial ? 'Edit slide' : 'Add slide'} onClose={onClose}>
+    <Modal title={initial ? ta('editSlideTitle') : ta('addSlideTitle')} onClose={onClose}>
       <form onSubmit={submit} noValidate className="flex flex-col gap-5">
         <div className="relative flex h-[220px] items-center justify-center overflow-hidden rounded-2xl bg-[#fbd9d8] dark:bg-[#4a2f2f]">
           {image ? <img src={image} alt="" className="h-[80%] w-[74%] -rotate-6 object-contain" /> : <ImagePlus size={34} className="text-brand/60" aria-hidden />}
-          <span className="absolute bottom-2 right-3 text-[11px] font-semibold text-[#8a2c2a] dark:text-[#ffb3b0]">Preview</span>
+          <span className="absolute bottom-2 right-3 text-[11px] font-semibold text-[#8a2c2a] dark:text-[#ffb3b0]">{ta('previewLabel')}</span>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
           <label className={`${btnSoft} !h-9`}>
-            {image ? 'Replace image' : 'Upload image'} <span aria-hidden className="h-4 w-px shrink-0 bg-current opacity-30" /> <Upload size={15} aria-hidden />
+            {image ? ta('replaceImageBtn') : ta('uploadImageBtn')} <span aria-hidden className="h-4 w-px shrink-0 bg-current opacity-30" /> <Upload size={15} aria-hidden />
             <input type="file" accept="image/*" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) { setCropAutoBg(false); setCropSrc(f) } e.target.value = '' }} />
           </label>
-          {image && <button type="button" className={`${btnSoft} !h-9`} onClick={() => { setCropAutoBg(false); setCropSrc(image) }}>Adjust <span aria-hidden className="h-4 w-px shrink-0 bg-current opacity-30" /> <Crop size={15} aria-hidden /></button>}
-          {image && <button type="button" className={`${btnSoft} !h-9`} onClick={() => { setCropAutoBg(true); setCropSrc(image) }}>Remove BG <span aria-hidden className="h-4 w-px shrink-0 bg-current opacity-30" /> <Eraser size={15} aria-hidden /></button>}
+          {image && <button type="button" className={`${btnSoft} !h-9`} onClick={() => { setCropAutoBg(false); setCropSrc(image) }}>{ta('adjustBtn')} <span aria-hidden className="h-4 w-px shrink-0 bg-current opacity-30" /> <Crop size={15} aria-hidden /></button>}
+          {image && <button type="button" className={`${btnSoft} !h-9`} onClick={() => { setCropAutoBg(true); setCropSrc(image) }}>{ta('removeBgBtn')} <span aria-hidden className="h-4 w-px shrink-0 bg-current opacity-30" /> <Eraser size={15} aria-hidden /></button>}
         </div>
 
-        <TextInput label="Name (used as the image description)" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Britannia 50-50" />
+        <TextInput label={ta('slideNameLabel')} value={title} onChange={(e) => setTitle(e.target.value)} placeholder={ta('slideNamePlaceholder')} />
 
         {err && <p role="alert" className="m-0 text-xs font-medium text-[#c62f2c]">{err}</p>}
         <div className="flex justify-end gap-2 border-t border-[#ececf0] pt-4 dark:border-[#45464c]">
-          <button type="button" className={btnSoft} onClick={onClose}>Cancel</button>
-          <button type="submit" className={btnPrimary}>{initial ? 'Save changes' : 'Add slide'}</button>
+          <button type="button" className={btnSoft} onClick={onClose}>{ta('cancel')}</button>
+          <button type="submit" className={btnPrimary}>{initial ? ta('saveChanges') : ta('addSlideBtn')}</button>
         </div>
       </form>
       {cropSrc && <ImageCropDialog src={cropSrc} preset={CROP_PRESETS.slide} autoRemoveBg={cropAutoBg} onCancel={() => { setCropSrc(null); setCropAutoBg(false) }} onApply={(url) => { setImage(url); setErr(''); setCropSrc(null); setCropAutoBg(false) }} />}
@@ -57,6 +59,7 @@ function SlideForm({ initial, onSave, onClose }: { initial: Slide | null; onSave
 
 export default function SlidesPage() {
   const confirm = useConfirm()
+  const { ta } = useAdminI18n()
   const { slides, setSlides } = useStore()
   const [editing, setEditing] = useState<{ s: Slide | null } | null>(null)
 
@@ -85,24 +88,24 @@ export default function SlidesPage() {
       <Card>
         <PanelHeader
           icon={GalleryHorizontal}
-          title="Hero slider"
-          subtitle={`${slides.length} ${slides.length === 1 ? 'slide' : 'slides'} · shown on the home page · drag a card to change the order`}
+          title={ta('heroSliderTitle')}
+          subtitle={ta('sliderSub', { n: slides.length, unit: slides.length === 1 ? ta('slideWord') : ta('slidesWord') })}
           action={
             <button type="button" className={`${btnPrimary} max-md:hidden`} disabled={slides.length >= MAX_SLIDES} onClick={() => setEditing({ s: null })}>
-              Add slide <span aria-hidden className="h-4 w-px bg-white/40" /> <Plus size={16} aria-hidden />
+              {ta('addSlideBtn')} <span aria-hidden className="h-4 w-px bg-white/40" /> <Plus size={16} aria-hidden />
             </button>
           }
           className="md:mb-0 md:border-b-0 md:pb-0"
         />
         <div className="hidden justify-end max-md:flex">
           <button type="button" className={`${btnPrimary} w-full`} disabled={slides.length >= MAX_SLIDES} onClick={() => setEditing({ s: null })}>
-            Add slide <span aria-hidden className="h-4 w-px bg-white/40" /> <Plus size={16} aria-hidden />
+            {ta('addSlideBtn')} <span aria-hidden className="h-4 w-px bg-white/40" /> <Plus size={16} aria-hidden />
           </button>
         </div>
       </Card>
 
       {slides.length === 0 ? (
-        <p className="m-0 flex flex-col items-center gap-2 rounded-2xl bg-white py-16 text-[14px] text-muted dark:bg-[#34353a]"><GalleryHorizontal size={28} aria-hidden /> No slides. The slider is hidden on the home page until you add one.</p>
+        <p className="m-0 flex flex-col items-center gap-2 rounded-2xl bg-white py-16 text-[14px] text-muted dark:bg-[#34353a]"><GalleryHorizontal size={28} aria-hidden /> {ta('noSlidesMsg')}</p>
       ) : (
         <ul className="m-0 grid list-none grid-cols-3 gap-4 p-0 max-lg:grid-cols-2 max-md:gap-2.5 max-sm:grid-cols-1">
           {slides.map((s, i) => (
@@ -135,14 +138,14 @@ export default function SlidesPage() {
               </div>
               <div className="flex items-center gap-1 p-3">
                 <p className="m-0 min-w-0 flex-1 truncate text-[14px] font-bold text-ink">{s.title}</p>
-                <button type="button" aria-label={`Edit ${s.title}`} className={iconBtn} onClick={() => setEditing({ s })}><Pencil size={16} aria-hidden /></button>
-                <button type="button" aria-label={`Delete ${s.title}`} className={iconBtn} onClick={async () => { if (await confirm({ tone: 'danger', title: 'Delete this slide?', message: 'It will no longer appear in the home page slider.', details: [{ label: 'Slide', value: s.title }, { label: 'Position', value: `${i + 1} of ${slides.length}` }], confirmLabel: 'Yes, delete slide' })) setSlides(slides.filter((x) => x.id !== s.id)) }}><Trash2 size={16} aria-hidden /></button>
+                <button type="button" aria-label={`${ta('editBtn')} ${s.title}`} className={iconBtn} onClick={() => setEditing({ s })}><Pencil size={16} aria-hidden /></button>
+                <button type="button" aria-label={`${ta('deleteBtn')} ${s.title}`} className={iconBtn} onClick={async () => { if (await confirm({ tone: 'danger', title: ta('deleteSlideTitle'), message: ta('deleteSlideMsg'), details: [{ label: ta('slideWord'), value: s.title }, { label: '#', value: `${i + 1} / ${slides.length}` }], confirmLabel: ta('deleteSlideConfirm') })) setSlides(slides.filter((x) => x.id !== s.id)) }}><Trash2 size={16} aria-hidden /></button>
               </div>
             </li>
           ))}
         </ul>
       )}
-      {slides.length >= MAX_SLIDES && <p className="m-0 text-xs text-muted">You've reached the limit of {MAX_SLIDES} slides.</p>}
+      {slides.length >= MAX_SLIDES && <p className="m-0 text-xs text-muted">{ta('slideLimitMsg', { max: MAX_SLIDES })}</p>}
       {editing && <SlideForm initial={editing.s} onSave={save} onClose={() => setEditing(null)} />}
     </div>
   )

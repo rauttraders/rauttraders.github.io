@@ -9,10 +9,12 @@ import ImageCropDialog from '../ui/ImageCropDialog'
 import { Card, PanelHeader, btnDanger, btnPrimary, btnSoft, iconBtn } from '../ui/Card'
 import { TextInput } from '../ui/Inputs'
 import Modal from '../ui/Modal'
+import { useAdminI18n } from '../../i18n/adminTranslations'
 import { validateText } from '../../lib/validation'
 
 function BrandForm({ initial, onClose }: { initial: Brand | null; onClose: () => void }) {
   const { brands, saveBrand } = useStore()
+  const { ta } = useAdminI18n()
   const [name, setName] = useState(initial?.name ?? '')
   const [logo, setLogo] = useState(initial?.logo ?? '')
   const [err, setErr] = useState('')
@@ -38,29 +40,29 @@ function BrandForm({ initial, onClose }: { initial: Brand | null; onClose: () =>
   }
 
   return (
-    <Modal title={initial ? 'Edit brand' : 'Add brand'} onClose={onClose}>
+    <Modal title={initial ? ta('editBrandTitle') : ta('addBrandTitle')} onClose={onClose}>
       <form onSubmit={submit} noValidate className="flex flex-col gap-4">
-        <TextInput label="Brand name" value={name} onChange={(e) => { setName(e.target.value); setErr('') }} autoFocus error={err} />
+        <TextInput label={ta('brandNameLabel')} value={name} onChange={(e) => { setName(e.target.value); setErr('') }} autoFocus error={err} />
         <div>
-          <span className="text-xs font-semibold text-muted">Logo (shown in the home page logo strip)</span>
+          <span className="text-xs font-semibold text-muted">{ta('brandLogoHint')}</span>
           <div className="mt-1.5 flex items-center gap-4">
             <div className="flex h-[84px] w-[120px] shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[#fff4f4] dark:bg-[#3a2e2e]">
               {logo ? <img src={logo} alt="" className="h-full w-full object-contain p-2" /> : <ImagePlus size={26} className="text-muted" aria-hidden />}
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <label className={`${btnSoft} !h-9`}>
-                Upload logo <span aria-hidden className="h-4 w-px shrink-0 bg-current opacity-30" /> <Upload size={15} aria-hidden />
+                {ta('uploadLogoBtn')} <span aria-hidden className="h-4 w-px shrink-0 bg-current opacity-30" /> <Upload size={15} aria-hidden />
                 <input type="file" accept="image/*" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) { setCropAutoBg(false); setCropSrc(f) } e.target.value = '' }} />
               </label>
-              {logo && <button type="button" className={`${btnSoft} !h-9`} onClick={() => { setCropAutoBg(false); setCropSrc(logo) }}>Adjust <span aria-hidden className="h-4 w-px shrink-0 bg-current opacity-30" /> <Crop size={15} aria-hidden /></button>}
-              {logo && <button type="button" className={`${btnSoft} !h-9`} onClick={() => { setCropAutoBg(true); setCropSrc(logo) }}>Remove BG <span aria-hidden className="h-4 w-px shrink-0 bg-current opacity-30" /> <Eraser size={15} aria-hidden /></button>}
-              {logo && <button type="button" className={`${btnDanger} !h-9 !px-4`} onClick={() => setLogo('')}>Remove</button>}
+              {logo && <button type="button" className={`${btnSoft} !h-9`} onClick={() => { setCropAutoBg(false); setCropSrc(logo) }}>{ta('adjustBtn')} <span aria-hidden className="h-4 w-px shrink-0 bg-current opacity-30" /> <Crop size={15} aria-hidden /></button>}
+              {logo && <button type="button" className={`${btnSoft} !h-9`} onClick={() => { setCropAutoBg(true); setCropSrc(logo) }}>{ta('removeBgBtn')} <span aria-hidden className="h-4 w-px shrink-0 bg-current opacity-30" /> <Eraser size={15} aria-hidden /></button>}
+              {logo && <button type="button" className={`${btnDanger} !h-9 !px-4`} onClick={() => setLogo('')}>{ta('removeBtn')}</button>}
             </div>
           </div>
         </div>
         <div className="flex justify-end gap-2 border-t border-[#ececf0] pt-4 dark:border-[#45464c]">
-          <button type="button" className={btnSoft} onClick={onClose}>Cancel</button>
-          <button type="submit" className={btnPrimary}>{initial ? 'Save changes' : 'Add brand'}</button>
+          <button type="button" className={btnSoft} onClick={onClose}>{ta('cancel')}</button>
+          <button type="submit" className={btnPrimary}>{initial ? ta('saveChanges') : ta('addBrandBtn')}</button>
         </div>
       </form>
       {cropSrc && <ImageCropDialog src={cropSrc} preset={CROP_PRESETS.logo} autoRemoveBg={cropAutoBg} onCancel={() => { setCropSrc(null); setCropAutoBg(false) }} onApply={(url) => { setLogo(url); setErr(''); setCropSrc(null); setCropAutoBg(false) }} />}
@@ -71,6 +73,7 @@ function BrandForm({ initial, onClose }: { initial: Brand | null; onClose: () =>
 export default function BrandsPage() {
   const confirm = useConfirm()
   const notice = useNotice()
+  const { ta } = useAdminI18n()
   const { brands, products, deleteBrand } = useStore()
   const [editing, setEditing] = useState<{ b: Brand | null } | null>(null)
   const sorted = brands.slice().sort((a, b) => a.name.localeCompare(b.name))
@@ -80,24 +83,24 @@ export default function BrandsPage() {
       <Card>
         <PanelHeader
           icon={BadgeCheck}
-          title="Brands"
-          subtitle={`${brands.length} ${brands.length === 1 ? 'brand' : 'brands'} · logos appear in the home page strip`}
+          title={ta('brandsTitle')}
+          subtitle={ta('brandsSub', { n: brands.length, unit: brands.length === 1 ? ta('brandWord') : ta('brandsWord') })}
           action={
             <button type="button" className={`${btnPrimary} max-md:hidden`} onClick={() => setEditing({ b: null })}>
-              Add brand <span aria-hidden className="h-4 w-px bg-white/40" /> <Plus size={16} aria-hidden />
+              {ta('addBrandBtn')} <span aria-hidden className="h-4 w-px bg-white/40" /> <Plus size={16} aria-hidden />
             </button>
           }
           className="md:mb-0 md:border-b-0 md:pb-0"
         />
         <div className="hidden justify-end max-md:flex">
           <button type="button" className={`${btnPrimary} w-full`} onClick={() => setEditing({ b: null })}>
-            Add brand <span aria-hidden className="h-4 w-px bg-white/40" /> <Plus size={16} aria-hidden />
+            {ta('addBrandBtn')} <span aria-hidden className="h-4 w-px bg-white/40" /> <Plus size={16} aria-hidden />
           </button>
         </div>
       </Card>
 
       {sorted.length === 0 ? (
-        <p className="m-0 rounded-2xl bg-white py-16 text-center text-[14px] text-muted dark:bg-[#34353a]">No brands yet. Add one to use it on products.</p>
+        <p className="m-0 rounded-2xl bg-white py-16 text-center text-[14px] text-muted dark:bg-[#34353a]">{ta('noBrandsYet')}</p>
       ) : (
         <ul className="m-0 grid list-none grid-cols-4 gap-4 p-0 max-xl:grid-cols-3 max-lg:grid-cols-2 max-md:gap-2.5">
           {sorted.map((b) => {
@@ -110,14 +113,14 @@ export default function BrandsPage() {
                 <div className="mt-3 flex items-center gap-1 max-md:mt-2">
                   <div className="min-w-0 flex-1">
                     <p className="m-0 truncate text-[15px] font-extrabold text-ink max-md:text-[13.5px]">{b.name}</p>
-                    <p className="m-0 text-xs text-muted max-md:text-[11px]">{n} {n === 1 ? 'product' : 'products'}</p>
+                    <p className="m-0 text-xs text-muted max-md:text-[11px]">{n} {n === 1 ? ta('productWord') : ta('productsWord')}</p>
                   </div>
-                  <button type="button" aria-label={`Edit ${b.name}`} className={iconBtn} onClick={() => setEditing({ b })}><Pencil size={16} aria-hidden /></button>
-                  <button type="button" aria-label={`Delete ${b.name}`} title={n ? 'Move or delete its products first' : 'Delete'} className={`${iconBtn} ${n ? 'opacity-40' : ''}`} onClick={async () => {
+                  <button type="button" aria-label={`${ta('editBtn')} ${b.name}`} className={iconBtn} onClick={() => setEditing({ b })}><Pencil size={16} aria-hidden /></button>
+                  <button type="button" aria-label={`${ta('deleteBtn')} ${b.name}`} title={n ? ta('cantDeleteBrandTitle', { name: b.name }) : ta('deleteBtn')} className={`${iconBtn} ${n ? 'opacity-40' : ''}`} onClick={async () => {
                     if (n) {
-                      return void notice({ tone: 'warning', title: `Can't delete ${b.name} yet`, message: 'This brand still has products. Move them to another brand or delete them first.', details: [{ label: 'Brand', value: b.name }, { label: 'Products using it', value: n }] })
+                      return void notice({ tone: 'warning', title: ta('cantDeleteBrandTitle', { name: b.name }), message: ta('cantDeleteBrandMsg'), details: [{ label: ta('brandLabel'), value: b.name }, { label: ta('totalProducts'), value: n }] })
                     }
-                    if (await confirm({ tone: 'danger', title: 'Delete this brand?', message: 'The brand and its logo will be removed from the site, including the home page logo strip.', details: [{ label: 'Brand', value: b.name }], confirmLabel: 'Yes, delete brand' })) deleteBrand(b.id)
+                    if (await confirm({ tone: 'danger', title: ta('deleteBrandTitle'), message: ta('deleteBrandMsg'), details: [{ label: ta('brandLabel'), value: b.name }], confirmLabel: ta('deleteBrandConfirm') })) deleteBrand(b.id)
                   }}><Trash2 size={16} aria-hidden /></button>
                 </div>
               </li>

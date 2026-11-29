@@ -1,6 +1,7 @@
 import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react'
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
+import { useAdminI18n } from '../../i18n/adminTranslations'
 import { rangeDays, sod } from '../analytics'
 import type { Range } from '../analytics'
 import { usePopover } from './usePopover'
@@ -17,10 +18,12 @@ interface Props {
 /** Overall calendar date-range picker: click a start day, then an end day. */
 export default function DateRangePicker({ value, onChange }: Props) {
   const { open, setOpen, anchor, pop, pos } = usePopover<HTMLButtonElement>()
+  const { ta } = useAdminI18n()
   const [view, setView] = useState(() => monthStart(value.to))
   const [start, setStart] = useState<Date | null>(null)
   const [hover, setHover] = useState<Date | null>(null)
   const today = sod(new Date())
+  const pickedDays = rangeDays(value)
 
   const label = same(value.from, value.to) ? fmt(value.from, true) : `${fmt(value.from)} – ${fmt(value.to, true)}`
 
@@ -106,7 +109,7 @@ export default function DateRangePicker({ value, onChange }: Props) {
                 })}
               </div>
               <p className="mb-0 mt-3 text-center text-[12px] text-muted">
-                {start ? 'Now pick the end date' : `${rangeDays(value)} ${rangeDays(value) === 1 ? 'day' : 'days'} selected`}
+                {start ? ta('pickEndDate') : ta('daysSelected', { n: pickedDays, unit: pickedDays === 1 ? ta('dayWord') : ta('daysWord') })}
               </p>
             </div>
           </div>,
