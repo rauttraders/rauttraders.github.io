@@ -65,15 +65,15 @@ r = await anon.post('/api/bootstrap', CATALOGUE); check('bootstrap is refused on
 section('Orders (public, no login, no personal data)')
 r = await anon.post('/api/orders', { items: [{ id: 'p2', qty: 1 }] }); check('inactive product → 409', r.status === 409, r.status)
 r = await anon.post('/api/orders', { items: [{ id: 'nope', qty: 1 }] }); check('unknown product → 409', r.status === 409)
-r = await anon.post('/api/orders', { items: [{ id: 'p1', qty: 2, price: 1 }, { id: 'p3', qty: 3 }, { id: 'p1', qty: 1 }], customer: { name: 'Ramesh', phone: '9999999999' }, total: 1 })
+r = await anon.post('/api/orders', { items: [{ id: 'p1', qty: 2, price: 1 }, { id: 'p3', qty: 3 }, { id: 'p1', qty: 1 }], customer: { name: 'Ramesh', shopName: 'Ramesh Kirana', phone: '9999999999' }, total: 1 })
 check('server prices the order itself and returns priced items: (2+1)×30 + 3×40 = 210', r.status === 201 && r.data.total === 210 && /^RT-\d+$/.test(r.data.id) && Array.isArray(r.data.items) && r.data.items.length === 2, JSON.stringify(r.data))
 const first = r.data.id
 r = await anon.post('/api/orders', { items: [{ id: 'p3', qty: 1 }] }); check('order numbers increase', Number(r.data.id.slice(3)) === Number(first.slice(3)) + 1, r.data.id)
 const orders = (await owner.get('/api/admin/orders')).data
 const o1 = orders.find((o) => o.id === first)
 check('ledger has the order with merged lines', o1 && o1.items.length === 2 && o1.items.find((i) => i.id === 'p1').qty === 3)
-// Phase-5: since migration 0004 customer details ARE stored; verify the name and phone are present.
-check('buyer details stored (name + phone, since migration 0004)', o1?.customer?.name === 'Ramesh' && o1?.customer?.phone === '9999999999')
+// Phase-5: since migration 0004/0005 customer details ARE stored; verify the name, shopName and phone are present.
+check('buyer details stored (name + shopName + phone)', o1?.customer?.name === 'Ramesh' && o1?.customer?.shopName === 'Ramesh Kirana' && o1?.customer?.phone === '9999999999')
 
 section('Order numbers under concurrency')
 const burst = await Promise.all(Array.from({ length: 25 }, (_, i) => new Client().post('/api/orders', { items: [{ id: 'p1', qty: 1 + (i % 3) }] })))

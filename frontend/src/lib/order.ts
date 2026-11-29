@@ -86,6 +86,7 @@ function buildMessage(
   const sep = divider ? [divider] : ['']
   const customerLines = block(
     !!customer?.name?.trim() && `${e('👤', 'Name')}${customer.name.trim()}`,
+    !!customer?.shopName?.trim() && `${e('🏪', 'Shop')}${customer.shopName.trim()}`,
     !!customer?.phone?.trim() && `${e('📱', 'Phone')}${customer.phone.trim()}`,
     !!customer?.email?.trim() && `${e('✉️', 'Email')}${customer.email.trim()}`,
   )

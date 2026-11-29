@@ -176,6 +176,7 @@ export function cleanOrderLines(v: unknown): { id: string; qty: number }[] {
 
 export interface CleanOrderCustomer {
   name?: string
+  shopName?: string
   phone?: string
   email?: string
 }
@@ -185,13 +186,15 @@ export function cleanOrderCustomer(v: unknown): CleanOrderCustomer | undefined {
   if (v === undefined || v === null) return undefined
   if (!isObj(v)) throw new HttpError(400, 'Invalid customer details.')
   const name = str(v.name, 120)
+  const shopName = str(v.shopName, 120)
   const phone = str(v.phone, 32)
   const email = str(v.email, 160)
   if (phone && phone.replace(/\D/g, '').length < 7) throw new HttpError(400, 'Please enter a valid phone number.')
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, 'Please enter a valid email address.')
-  if (!name && !phone && !email) return undefined
+  if (!name && !shopName && !phone && !email) return undefined
   return {
     ...(name ? { name } : {}),
+    ...(shopName ? { shopName } : {}),
     ...(phone ? { phone } : {}),
     ...(email ? { email } : {}),
   }

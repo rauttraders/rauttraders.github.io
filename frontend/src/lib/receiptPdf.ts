@@ -261,6 +261,12 @@ export async function generateReceiptPdfFile(order: ReceiptOrder, biz: PdfBusine
       leftBillingLines.push({ text: ln, bold: true, color: TEXT_PRIMARY })
     }
   }
+  if (order.customer?.shopName) {
+    mctx.font = `600 15px ${font}`
+    for (const ln of wrapText(mctx, `${tr.customerShop}: ${order.customer.shopName}`, billingMaxW)) {
+      leftBillingLines.push({ text: ln, bold: false, color: TEXT_PRIMARY })
+    }
+  }
   if (order.customer?.phone) {
     mctx.font = `600 15px ${font}`
     for (const ln of wrapText(mctx, `${tr.customerPhone}: ${order.customer.phone}`, billingMaxW)) {
@@ -349,9 +355,7 @@ export async function generateReceiptPdfFile(order: ReceiptOrder, biz: PdfBusine
   const rightSummaryH = 34 + 34 + 44
   const summaryH = Math.max(leftSummaryH, rightSummaryH)
 
-  mctx.font = `500 14px ${font}`
-  const footerAddrLines = biz.businessAddress ? wrapText(mctx, biz.businessAddress, frameW - 36) : []
-  const footerH = 28 + 20 + footerAddrLines.length * 19 + 22
+  const footerH = 44
 
   let summaryTop = curY
   if (summaryTop + summaryH + footerH > pageBottomOf(summaryTop)) {
@@ -573,20 +577,10 @@ export async function generateReceiptPdfFile(order: ReceiptOrder, biz: PdfBusine
 
   // G. Formal Footer
   drawRectBorder(ctx, frameX, footerTop, frameW, footerH)
-  let fy = footerTop + 26
   ctx.textAlign = 'center'
   ctx.fillStyle = TEXT_PRIMARY
   ctx.font = `700 15px ${font}`
-  ctx.fillText(tr.receiptThanks, W / 2, fy)
-
-  ctx.fillStyle = TEXT_SECONDARY
-  ctx.font = `500 14px ${font}`
-  fy += 20
-  ctx.fillText(`${tr.queriesCall} ${displayPhone}`, W / 2, fy)
-  for (const ln of footerAddrLines) {
-    fy += 19
-    ctx.fillText(ln, W / 2, fy)
-  }
+  ctx.fillText(tr.receiptThanks, W / 2, footerTop + 27)
   ctx.textAlign = 'left'
 
   // Slice rendered canvas into A4 JPEG pages

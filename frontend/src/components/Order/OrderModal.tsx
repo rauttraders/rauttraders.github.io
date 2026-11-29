@@ -67,6 +67,7 @@ export default function OrderModal({ items, onClose, onOrderPlaced, onSent }: Or
   const retryStopped = useRef(false)
   const [showDetails, setShowDetails] = useState(false)
   const [fullName, setFullName] = useState('')
+  const [shopName, setShopName] = useState('')
   const [phone, setPhone] = useState('')
   const [email, setEmail] = useState('')
   const [fieldErrors, setFieldErrors] = useState<{ phone?: string; email?: string }>({})
@@ -158,6 +159,7 @@ export default function OrderModal({ items, onClose, onOrderPlaced, onSent }: Or
 
   const submit = async () => {
     const trimmedName = fullName.trim()
+    const trimmedShopName = shopName.trim()
     const trimmedPhone = phone.trim()
     const trimmedEmail = email.trim()
     const errs: { phone?: string; email?: string } = {}
@@ -170,9 +172,10 @@ export default function OrderModal({ items, onClose, onOrderPlaced, onSent }: Or
     }
     setFieldErrors({})
     const customer: OrderCustomerInfo | undefined =
-      trimmedName || trimmedPhone || trimmedEmail
+      trimmedName || trimmedShopName || trimmedPhone || trimmedEmail
         ? {
             ...(trimmedName ? { name: trimmedName } : {}),
+            ...(trimmedShopName ? { shopName: trimmedShopName } : {}),
             ...(trimmedPhone ? { phone: trimmedPhone } : {}),
             ...(trimmedEmail ? { email: trimmedEmail } : {}),
           }
@@ -407,13 +410,22 @@ export default function OrderModal({ items, onClose, onOrderPlaced, onSent }: Or
 
           {showDetails && (
             <div className="mt-2.5 grid gap-3 rounded-xl border border-line bg-[#fafafa] p-3.5 dark:bg-[#2a2b30]">
-              <Field
-                label={t('fullName')}
-                value={fullName}
-                onChange={setFullName}
-                autoComplete="name"
-                placeholder="e.g. Rajesh Sharma"
-              />
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Field
+                  label={t('fullName')}
+                  value={fullName}
+                  onChange={setFullName}
+                  autoComplete="name"
+                  placeholder="e.g. Rajesh Sharma"
+                />
+                <Field
+                  label={t('shopNameLabel')}
+                  value={shopName}
+                  onChange={setShopName}
+                  autoComplete="organization"
+                  placeholder="e.g. Balaji Kirana Store"
+                />
+              </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <Field
                   label={t('phoneNumber')}

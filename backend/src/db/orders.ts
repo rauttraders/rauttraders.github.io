@@ -1,7 +1,7 @@
 import { HttpError } from '../lib/http'
 
 /** The order ledger: what was ordered, optional customer contact details, and the calculated total. */
-export interface OrderCustomerDTO { name?: string; phone?: string; email?: string }
+export interface OrderCustomerDTO { name?: string; shopName?: string; phone?: string; email?: string }
 export interface OrderItemDTO { id: string; name: string; company: string; categoryId: string; size: string; price: number; qty: number }
 export interface OrderDTO { id: string; createdAt: string; items: OrderItemDTO[]; total: number; customer?: OrderCustomerDTO; sample?: boolean }
 
@@ -14,7 +14,7 @@ const ORDER_ID = "'RT-' || (SELECT value FROM counters WHERE name = 'order')"
 export interface Idempotency { key: string; fingerprint: string }
 export interface PlacedOrder { id: string; total: number; createdAt: string; items: OrderItemDTO[] }
 
-type OrderRow = { id: string; created_at: string; total: number; sample: number; customer_name?: string; customer_phone?: string; customer_email?: string }
+type OrderRow = { id: string; created_at: string; total: number; sample: number; customer_name?: string; customer_shop_name?: string; customer_phone?: string; customer_email?: string }
 type OrderItemRow = { order_id: string; product_id: string; name: string; company: string; category_id: string; size: string; price: number; qty: number }
 
 function hydrateOrders(orderRows: OrderRow[], itemRows: OrderItemRow[]): OrderDTO[] {
@@ -26,9 +26,10 @@ function hydrateOrders(orderRows: OrderRow[], itemRows: OrderItemRow[]): OrderDT
   }
   return orderRows.map((o) => {
     const customer: OrderCustomerDTO | undefined =
-      o.customer_name || o.customer_phone || o.customer_email
+      o.customer_name || o.customer_shop_name || o.customer_phone || o.customer_email
         ? {
             ...(o.customer_name ? { name: o.customer_name } : {}),
+            ...(o.customer_shop_name ? { shopName: o.customer_shop_name } : {}),
             ...(o.customer_phone ? { phone: o.customer_phone } : {}),
             ...(o.customer_email ? { email: o.customer_email } : {}),
           }
@@ -98,8 +99,8 @@ export async function placeOrder(
   const statements = [
     db.prepare("UPDATE counters SET value = value + 1 WHERE name = 'order'"),
     db
-      .prepare(`INSERT INTO orders (id, total, customer_name, customer_phone, customer_email) VALUES (${ORDER_ID}, ?1, ?2, ?3, ?4)`)
-      .bind(total, customer?.name ?? '', customer?.phone ?? '', customer?.email ?? ''),
+      .prepare(`INSERT INTO orders (id, total, customer_name, customer_shop_name, customer_phone, customer_email) VALUES (${ORDER_ID}, ?1, ?2, ?3, ?4, ?5)`)
+      .bind(total, customer?.name ?? '', customer?.shopName ?? '', customer?.phone ?? '', customer?.email ?? ''),
     db
       .prepare(
         `INSERT INTO order_items (order_id, product_id, name, company, category_id, size, price, qty)
@@ -129,7 +130,7 @@ export async function placeOrder(
 export async function listOrders(db: D1Database, limit = 2000): Promise<OrderDTO[]> {
   // Fetch order headers first, then fetch items strictly for those ids (avoids double-scanning orders).
   const orders = await db
-    .prepare('SELECT id, created_at, total, sample, customer_name, customer_phone, customer_email FROM orders ORDER BY created_at DESC, id DESC LIMIT ?1')
+    .prepare('SELECT id, created_at, total, sample, customer_name, customer_shop_name, customer_phone, customer_email FROM orders ORDER BY created_at DESC, id DESC LIMIT ?1')
     .bind(limit)
     .all<OrderRow>()
   if (orders.results.length === 0) return []
@@ -163,7 +164,7 @@ export async function deleteOrdersOlderThan(db: D1Database, cutoffIso: string): 
  */
 export async function listOrdersSince(db: D1Database, since: string, limit = 200): Promise<OrderDTO[]> {
   const orders = await db
-    .prepare('SELECT id, created_at, total, sample, customer_name, customer_phone, customer_email FROM orders WHERE created_at >= ?1 ORDER BY created_at ASC, id ASC LIMIT ?2')
+    .prepare('SELECT id, created_at, total, sample, customer_name, customer_shop_name, customer_phone, customer_email FROM orders WHERE created_at >= ?1 ORDER BY created_at ASC, id ASC LIMIT ?2')
     .bind(since, limit)
     .all<OrderRow>()
   if (orders.results.length === 0) return []
@@ -213,17 +214,17 @@ export async function importOrders(db: D1Database, list: ImportOrder[]): Promise
   let lines = 0
   const flush = async (last: boolean) => {
     if (!chunk.length) return
-    // Phase-5: include customer_name/phone/email in the INSERT so restore preserves buyer info.
-    const orders = chunk.map((o) => ({ id: o.id, createdAt: o.createdAt, total: o.lines.reduce((s, i) => s + i.price * i.qty, 0), sample: o.sample, customerName: o.customer?.name ?? '', customerPhone: o.customer?.phone ?? '', customerEmail: o.customer?.email ?? '' }))
+    // Phase-5: include customer_name/shop_name/phone/email in the INSERT so restore preserves buyer info.
+    const orders = chunk.map((o) => ({ id: o.id, createdAt: o.createdAt, total: o.lines.reduce((s, i) => s + i.price * i.qty, 0), sample: o.sample, customerName: o.customer?.name ?? '', customerShopName: o.customer?.shopName ?? '', customerPhone: o.customer?.phone ?? '', customerEmail: o.customer?.email ?? '' }))
     const items = chunk.flatMap((o) => o.lines.map((i) => ({ orderId: o.id, productId: i.id, name: i.name, company: i.company, categoryId: i.categoryId, size: i.size, price: i.price, qty: Math.min(999, Math.floor(i.qty)) })))
     const idsJson = JSON.stringify(orders.map((o) => o.id))
     await db.batch([
       db.prepare("DELETE FROM order_items WHERE order_id IN (SELECT value FROM json_each(?1))").bind(idsJson),
       db
         .prepare(
-          `INSERT OR REPLACE INTO orders (id, created_at, total, sample, customer_name, customer_phone, customer_email)
+          `INSERT OR REPLACE INTO orders (id, created_at, total, sample, customer_name, customer_shop_name, customer_phone, customer_email)
            SELECT json_extract(value,'$.id'), json_extract(value,'$.createdAt'), json_extract(value,'$.total'), json_extract(value,'$.sample'),
-                  json_extract(value,'$.customerName'), json_extract(value,'$.customerPhone'), json_extract(value,'$.customerEmail') FROM json_each(?1)`,
+                  json_extract(value,'$.customerName'), COALESCE(json_extract(value,'$.customerShopName'), ''), json_extract(value,'$.customerPhone'), json_extract(value,'$.customerEmail') FROM json_each(?1)`,
         )
         .bind(JSON.stringify(orders)),
       db

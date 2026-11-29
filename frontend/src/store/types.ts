@@ -53,6 +53,7 @@ export interface OrderItem {
  */
 export interface OrderCustomerInfo {
   name?: string
+  shopName?: string
   phone?: string
   email?: string
 }

@@ -45,7 +45,7 @@ export default function OrderReceipt({ order, businessName = 'Raut Traders', bus
   const subtotal = order.items.reduce((s, i) => s + i.price * i.qty, 0)
   const totalUnits = order.items.reduce((s, i) => s + i.qty, 0)
   const isPending = order.status === 'pending'
-  const hasCustomer = Boolean(order.customer?.name || order.customer?.phone || order.customer?.email)
+  const hasCustomer = Boolean(order.customer?.name || order.customer?.shopName || order.customer?.phone || order.customer?.email)
 
   return (
     <div
@@ -93,6 +93,11 @@ export default function OrderReceipt({ order, businessName = 'Raut Traders', bus
                 <>
                   {order.customer?.name && (
                     <p className="m-0 font-bold uppercase text-[#222222]">{order.customer.name}</p>
+                  )}
+                  {order.customer?.shopName && (
+                    <p className="m-0 text-[#555555]">
+                      {t('customerShop')}: <span className="font-semibold text-[#222222]">{order.customer.shopName}</span>
+                    </p>
                   )}
                   {order.customer?.phone && (
                     <p className="m-0 text-[#555555]">
@@ -225,10 +230,6 @@ export default function OrderReceipt({ order, businessName = 'Raut Traders', bus
         {/* Formal Footer */}
         <div className="border-t border-[#777777] px-3 py-2.5 text-center text-[11px] text-[#555555]">
           <p className="m-0 font-semibold text-[#222222]">{t('receiptThanks')}</p>
-          <p className="m-0 mt-0.5">
-            {t('queriesCall')} <span className="font-medium text-[#222222]">{displayPhone}</span>
-          </p>
-          {businessAddress && <p className="m-0 mt-0.5">{businessAddress}</p>}
         </div>
       </div>
     </div>

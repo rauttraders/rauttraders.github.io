@@ -39,9 +39,9 @@ function inRange(o: Order, r: Range): boolean {
 function toCsv(orders: Order[]) {
   // A cell that starts with = + - @ would be run as a formula by Excel/Sheets; a leading apostrophe keeps it plain text.
   const esc = (v: string | number) => `"${(/^[=+\-@\t\r]/.test(String(v)) ? "'" : '') + String(v).replace(/"/g, '""')}"`
-  const rows = [['Order', 'Date', 'Customer name', 'Customer phone', 'Customer email', 'Product', 'Brand', 'Size', 'Quantity', 'Unit price', 'Line total', 'Order total']]
+  const rows = [['Order', 'Date', 'Customer name', 'Customer shop', 'Customer phone', 'Customer email', 'Product', 'Brand', 'Size', 'Quantity', 'Unit price', 'Line total', 'Order total']]
   for (const o of orders) {
-    for (const i of o.items) rows.push([o.id, new Date(o.createdAt).toISOString(), o.customer?.name ?? '', o.customer?.phone ?? '', o.customer?.email ?? '', i.name, i.company, i.size, String(i.qty), String(i.price), String(i.qty * i.price), String(o.total)])
+    for (const i of o.items) rows.push([o.id, new Date(o.createdAt).toISOString(), o.customer?.name ?? '', o.customer?.shopName ?? '', o.customer?.phone ?? '', o.customer?.email ?? '', i.name, i.company, i.size, String(i.qty), String(i.price), String(i.qty * i.price), String(o.total)])
   }
   return rows.map((r) => r.map(esc).join(',')).join('\n')
 }
@@ -49,6 +49,7 @@ function toCsv(orders: Order[]) {
 function orderText(o: Order): string {
   const customerLines = [
     o.customer?.name ? `Customer: ${o.customer.name}` : '',
+    o.customer?.shopName ? `Shop: ${o.customer.shopName}` : '',
     o.customer?.phone ? `Phone: ${o.customer.phone}` : '',
     o.customer?.email ? `Email: ${o.customer.email}` : '',
   ].filter(Boolean)
@@ -96,9 +97,10 @@ function OrderRow({ order, open, onToggle, onReceipt }: { order: Order; open: bo
       {open && (
         <div className="border-t border-[#ececf0] px-4 pb-4 pt-3 dark:border-[#45464c]">
           <p className="m-0 mb-2 text-xs text-muted">{full(order.createdAt)}</p>
-          {(order.customer?.name || order.customer?.phone || order.customer?.email) && (
+          {(order.customer?.name || order.customer?.shopName || order.customer?.phone || order.customer?.email) && (
             <div className="mb-3 flex flex-wrap gap-x-5 gap-y-1 rounded-lg bg-[#fafafa] px-3 py-2 text-xs dark:bg-[#2a2b30]">
               {order.customer?.name && <span><span className="text-muted">{ta('lblName')}: </span><strong className="text-ink">{order.customer.name}</strong></span>}
+              {order.customer?.shopName && <span><span className="text-muted">{ta('lblShop')}: </span><strong className="text-ink">{order.customer.shopName}</strong></span>}
               {order.customer?.phone && <span><span className="text-muted">{ta('lblPhone')}: </span><strong className="text-ink">{order.customer.phone}</strong></span>}
               {order.customer?.email && <span><span className="text-muted">{ta('lblEmail')}: </span><strong className="text-ink">{order.customer.email}</strong></span>}
             </div>
@@ -175,6 +177,7 @@ export default function OrdersPage() {
   const [showManual, setShowManual] = useState(false)
   const [manualItems, setManualItems] = useState<{ id: string; qty: number }[]>([{ id: '', qty: 1 }])
   const [manualName, setManualName] = useState('')
+  const [manualShopName, setManualShopName] = useState('')
   const [manualPhone, setManualPhone] = useState('')
   const [manualEmail, setManualEmail] = useState('')
   const [manualBusy, setManualBusy] = useState(false)
@@ -188,7 +191,7 @@ export default function OrdersPage() {
       .filter((o) => {
         if (!inRange(o, range)) return false
         if (!t) return true
-        const hay = `${o.id} ${o.customer?.name ?? ''} ${o.customer?.phone ?? ''} ${o.customer?.email ?? ''} ${o.items.map((i) => `${i.name} ${i.company}`).join(' ')}`.toLowerCase()
+        const hay = `${o.id} ${o.customer?.name ?? ''} ${o.customer?.shopName ?? ''} ${o.customer?.phone ?? ''} ${o.customer?.email ?? ''} ${o.items.map((i) => `${i.name} ${i.company}`).join(' ')}`.toLowerCase()
         return hay.includes(t)
       })
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
@@ -220,9 +223,10 @@ export default function OrdersPage() {
     setManualBusy(true)
     try {
       const customer =
-        manualName.trim() || manualPhone.trim() || manualEmail.trim()
+        manualName.trim() || manualShopName.trim() || manualPhone.trim() || manualEmail.trim()
           ? {
               ...(manualName.trim() ? { name: manualName.trim() } : {}),
+              ...(manualShopName.trim() ? { shopName: manualShopName.trim() } : {}),
               ...(manualPhone.trim() ? { phone: manualPhone.trim() } : {}),
               ...(manualEmail.trim() ? { email: manualEmail.trim() } : {}),
             }
@@ -230,6 +234,7 @@ export default function OrdersPage() {
       await createManualOrder({ items: cleanLines, customer })
       setManualItems([{ id: '', qty: 1 }])
       setManualName('')
+      setManualShopName('')
       setManualPhone('')
       setManualEmail('')
       setShowManual(false)
@@ -360,8 +365,9 @@ export default function OrdersPage() {
             ))}
             <button type="button" onClick={() => setManualItems((list) => [...list, { id: '', qty: 1 }])} className="w-fit cursor-pointer border-0 bg-transparent p-0 text-xs font-semibold text-brand hover:underline">{ta('addAnotherItem')}</button>
           </div>
-          <div className="mt-4 grid grid-cols-3 gap-2.5 max-sm:grid-cols-1">
+          <div className="mt-4 grid grid-cols-2 gap-2.5 max-sm:grid-cols-1">
             <input value={manualName} onChange={(e) => setManualName(e.target.value)} placeholder={ta('custNameOpt')} className="h-10 rounded-xl border border-line bg-[#fafafa] px-3 text-[13px] text-ink dark:bg-[#2a2b30]" />
+            <input value={manualShopName} onChange={(e) => setManualShopName(e.target.value)} placeholder={ta('custShopOpt')} className="h-10 rounded-xl border border-line bg-[#fafafa] px-3 text-[13px] text-ink dark:bg-[#2a2b30]" />
             <input value={manualPhone} onChange={(e) => setManualPhone(e.target.value)} placeholder={ta('custPhoneOpt')} className="h-10 rounded-xl border border-line bg-[#fafafa] px-3 text-[13px] text-ink dark:bg-[#2a2b30]" />
             <input value={manualEmail} onChange={(e) => setManualEmail(e.target.value)} placeholder={ta('custEmailOpt')} className="h-10 rounded-xl border border-line bg-[#fafafa] px-3 text-[13px] text-ink dark:bg-[#2a2b30]" />
           </div>
