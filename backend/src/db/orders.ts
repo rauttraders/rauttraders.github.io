@@ -109,6 +109,44 @@ export async function deleteOrder(db: D1Database, id: string): Promise<void> {
   await db.batch([db.prepare('DELETE FROM idempotency WHERE order_id = ?1').bind(id), db.prepare('DELETE FROM order_items WHERE order_id = ?1').bind(id), db.prepare('DELETE FROM orders WHERE id = ?1').bind(id)])
 }
 
+/**
+ * Phase-3: Returns only orders created after `since` (ISO timestamp).
+ * Used by the admin poll endpoint so only new rows are transferred instead of the full 2000-row list every 30 seconds.
+ */
+export async function listOrdersSince(db: D1Database, since: string, limit = 200): Promise<OrderDTO[]> {
+  const [orders, items] = await db.batch([
+    db.prepare('SELECT id, created_at, total, sample, customer_name, customer_phone, customer_email FROM orders WHERE created_at > ?1 ORDER BY created_at ASC, id ASC LIMIT ?2').bind(since, limit),
+    db.prepare(
+      `SELECT order_id, product_id, name, company, category_id, size, price, qty FROM order_items
+       WHERE order_id IN (SELECT id FROM orders WHERE created_at > ?1 ORDER BY created_at ASC, id ASC LIMIT ?2)`,
+    ).bind(since, limit),
+  ])
+  const lines = new Map<string, OrderItemDTO[]>()
+  for (const r of items.results as { order_id: string; product_id: string; name: string; company: string; category_id: string; size: string; price: number; qty: number }[]) {
+    const list = lines.get(r.order_id) ?? []
+    list.push({ id: r.product_id, name: r.name, company: r.company, categoryId: r.category_id, size: r.size, price: r.price, qty: r.qty })
+    lines.set(r.order_id, list)
+  }
+  return (orders.results as { id: string; created_at: string; total: number; sample: number; customer_name?: string; customer_phone?: string; customer_email?: string }[]).map((o) => {
+    const customer: OrderCustomerDTO | undefined =
+      o.customer_name || o.customer_phone || o.customer_email
+        ? {
+            ...(o.customer_name ? { name: o.customer_name } : {}),
+            ...(o.customer_phone ? { phone: o.customer_phone } : {}),
+            ...(o.customer_email ? { email: o.customer_email } : {}),
+          }
+        : undefined
+    return {
+      id: o.id,
+      createdAt: o.created_at,
+      items: lines.get(o.id) ?? [],
+      total: o.total,
+      ...(customer ? { customer } : {}),
+      ...(o.sample ? { sample: true } : {}),
+    }
+  })
+}
+
 export async function clearSampleOrders(db: D1Database): Promise<void> {
   await db.batch([
     db.prepare('DELETE FROM order_items WHERE order_id IN (SELECT id FROM orders WHERE sample = 1)'),

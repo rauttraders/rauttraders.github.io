@@ -134,6 +134,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
    * Reset whenever authed changes. mutate() and the autosave effect both check this before writing.
    */
   const loadedOk = useRef(false)
+  /** Phase-3: ISO timestamp of the newest order we have; used by the delta poll. */
+  const latestOrderTs = useRef<string | null>(null)
 
   // ---- load: public catalogue for visitors, full state for the signed-in admin
   useEffect(() => {
@@ -143,6 +145,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     loadedOk.current = false
     version.current = undefined
     known.current = null
+    latestOrderTs.current = null
     ;(async () => {
       try {
         let pub = await api<Catalogue & { seeded: boolean }>('/public')
@@ -171,6 +174,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           if (ordersRes.status === 'fulfilled') {
             known.current = new Set(ordersRes.value.map((o) => o.id))
             setOrders(ordersRes.value)
+            // Phase-3: seed the delta-poll cursor from the newest order we just loaded.
+            const newest = ordersRes.value.reduce<string | null>((max, o) => (!max || o.createdAt > max ? o.createdAt : max), null)
+            latestOrderTs.current = newest ?? new Date(0).toISOString()
           }
           // If orders failed we still have catalogue — just show empty order list for now.
         } else {
@@ -227,16 +233,26 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [toast])
 
   // ---- admin: poll for new orders
+  /** Phase-3: delta poll — only fetches orders newer than the most-recently-seen timestamp. */
   const refreshOrders = useCallback(async () => {
     if (!authed) return
     try {
-      const list = await api<Order[]>('/admin/orders')
-      setOrders(list)
-      if (known.current) {
-        const fresh = list.filter((o) => !known.current!.has(o.id))
-        if (fresh.length) setNewOrders((n) => ({ seq: n.seq + 1, orders: fresh }))
+      const since = latestOrderTs.current ?? new Date(0).toISOString()
+      const fresh = await api<Order[]>(`/admin/orders/since?ts=${encodeURIComponent(since)}`)
+      if (fresh.length > 0) {
+        setOrders((prev) => {
+          // Merge: deduplicate by id, keep sorted newest-first (the full list is already newest-first).
+          const byId = new Map(prev.map((o) => [o.id, o]))
+          for (const o of fresh) byId.set(o.id, o)
+          return [...byId.values()].sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0))
+        })
+        const reallyNew = known.current ? fresh.filter((o) => !known.current!.has(o.id)) : fresh
+        if (reallyNew.length) setNewOrders((n) => ({ seq: n.seq + 1, orders: reallyNew }))
+        for (const o of fresh) known.current?.add(o.id)
+        // Advance cursor to the newest timestamp in the batch.
+        const newestTs = fresh.reduce((max, o) => (o.createdAt > max ? o.createdAt : max), since)
+        latestOrderTs.current = newestTs
       }
-      known.current = new Set(list.map((o) => o.id))
     } catch {
       /* keep showing the last data; the next poll will retry */
     }

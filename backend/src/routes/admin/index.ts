@@ -4,7 +4,7 @@ import { audit, recentAudit } from '../../db/audit'
 import { assertNotLocked, clearAttempts, registerFailure } from '../../db/attempts'
 import { readCatalogue, writeCatalogue } from '../../db/catalogue'
 import { externalizeImages } from '../../db/images'
-import { clearSampleOrders, deleteOrder, importOrders, listOrders, wipeOrders } from '../../db/orders'
+import { clearSampleOrders, deleteOrder, importOrders, listOrders, listOrdersSince, wipeOrders } from '../../db/orders'
 import { createSession, endOtherSessions, endSession, SESSION_MS } from '../../db/sessions'
 import type { AdminRow, AppEnv, Env } from '../../env'
 import { cleanCatalogue, cleanImportOrders } from '../../lib/clean'
@@ -175,6 +175,13 @@ adminRoutes.put('/state', async (c) => {
 
 // ───────────── orders (the ledger) ─────────────
 adminRoutes.get('/orders', async (c) => c.json(await listOrders(c.env.DB)))
+
+// Phase-3: delta poll — returns only orders newer than ?ts=<ISO>. MUST be before /orders/:id.
+adminRoutes.get('/orders/since', async (c) => {
+  const ts = c.req.query('ts')
+  if (!ts || Number.isNaN(Date.parse(ts))) throw new HttpError(400, 'Missing or invalid ?ts= parameter (ISO 8601 required).')
+  return c.json(await listOrdersSince(c.env.DB, ts))
+})
 
 adminRoutes.post('/orders/sample', async (c) => {
   const b = await bodyOf(c)
