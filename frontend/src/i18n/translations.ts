@@ -130,7 +130,7 @@ const en = {
 
   // Receipt
   receiptLabel: 'Receipt',
-  invoiceHeading: 'ESTIMATE',
+  invoiceHeading: 'Receipt (Bill)',
   orderReceipt: 'Order Receipt',
   whatsappLabel: 'WhatsApp',
   downloadLabel: 'Download',
@@ -312,7 +312,7 @@ const hi: Dict = {
   done: 'हो गया',
 
   receiptLabel: 'रसीद',
-  invoiceHeading: 'अनुमानित बिल',
+  invoiceHeading: 'रसीद (बिल)',
   orderReceipt: 'ऑर्डर रसीद',
   whatsappLabel: 'व्हाट्सएप',
   downloadLabel: 'डाउनलोड',
@@ -491,7 +491,7 @@ const mr: Dict = {
   done: 'पूर्ण झाले',
 
   receiptLabel: 'पावती',
-  invoiceHeading: 'अंदाजपत्रक',
+  invoiceHeading: 'पावती (बिल)',
   orderReceipt: 'ऑर्डर पावती',
   whatsappLabel: 'व्हॉट्सअॅप',
   downloadLabel: 'डाउनलोड',
