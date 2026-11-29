@@ -29,6 +29,8 @@ interface OrderModalProps {
 
 interface Placed {
   id?: string
+  /** Phase-4: stable fallback ref shown when DB save failed (WA-XXXXXXXX). Always defined. */
+  ref: string
   total: number
   items: BasketItem[]
   customer?: OrderCustomerInfo
@@ -36,6 +38,8 @@ interface Placed {
   text: string
   waUrl: string
   webUrl: string
+  /** ISO timestamp captured once at order-time — not re-computed on render. */
+  createdAt: string
   /** False when the shop's server couldn't be reached: the WhatsApp message still works, but nothing is in the admin panel. */
   saved: boolean
 }
@@ -99,6 +103,9 @@ export default function OrderModal({ items, onClose, onOrderPlaced, onSent }: Or
     setError('')
     // Open the chat tab right now, inside the tap, so the browser doesn't block it; it gets its address once the order is saved.
     const tab = window.open('', '_blank')
+    // Phase-4: stable fallback ref always available even when the server is down.
+    const fallbackRef = `WA-${orderKey.current.slice(0, 8).toUpperCase()}`
+    const orderCreatedAt = new Date().toISOString()
     let id: string | undefined
     let saved = true
     try {
@@ -112,12 +119,14 @@ export default function OrderModal({ items, onClose, onOrderPlaced, onSent }: Or
       }
       saved = false // server unreachable: still send the WhatsApp message so the order isn't lost
     }
+    const displayRef = id ?? fallbackRef
     const snapshotItems = items.map((i) => ({ ...i }))
-    const text = buildBasketMessage(snapshotItems, settings.business, settings.whatsapp, id, undefined, customer)
+    const text = buildBasketMessage(snapshotItems, settings.business, settings.whatsapp, displayRef, undefined, customer)
     const waUrl = whatsappUrl(settings, text)
+    // Phase-4: save receipt BEFORE clearing basket so it's never lost.
     saveRecentOrder({
-      id: id ?? `WA-${Date.now().toString(36).toUpperCase()}`,
-      createdAt: new Date().toISOString(),
+      id: displayRef,
+      createdAt: orderCreatedAt,
       items: snapshotItems.map((i) => ({
         id: i.id,
         name: i.name,
@@ -132,7 +141,7 @@ export default function OrderModal({ items, onClose, onOrderPlaced, onSent }: Or
     })
     // Clear the active basket right away so localStorage & the cart badge only retain recent orders after completion.
     onOrderPlaced?.()
-    setPlaced({ id, total, items: snapshotItems, customer, text, waUrl, webUrl: whatsappWebUrl(settings, text), saved })
+    setPlaced({ id, ref: displayRef, total, items: snapshotItems, customer, text, waUrl, webUrl: whatsappWebUrl(settings, text), createdAt: orderCreatedAt, saved })
     setBusy(false)
     if (tab && !tab.closed) tab.location.href = waUrl
     else window.location.href = waUrl
@@ -157,11 +166,11 @@ export default function OrderModal({ items, onClose, onOrderPlaced, onSent }: Or
   if (placed) {
     return (
       <>
-        {receiptOpen && placed.id && (
+        {receiptOpen && (
           <ReceiptDialog
             order={{
-              id: placed.id,
-              createdAt: new Date().toISOString(),
+              id: placed.ref,
+              createdAt: placed.createdAt,
               items: placed.items.map(i => ({ id: i.id, name: i.name, company: i.company ?? '', categoryId: '', size: i.size ?? '', price: i.price, qty: i.qty })),
               total: placed.total,
               ...(placed.customer ? { customer: placed.customer } : {}),
@@ -175,12 +184,8 @@ export default function OrderModal({ items, onClose, onOrderPlaced, onSent }: Or
             {placed.saved ? <CheckCircle2 size={34} className="max-md:h-6 max-md:w-6" aria-hidden /> : <TriangleAlert size={32} className="max-md:h-6 max-md:w-6" aria-hidden />}
           </span>
           <h2 id="order-done" className="mb-0 mt-4 text-xl font-semibold text-ink max-md:mt-3 max-md:text-lg">{placed.saved ? t('orderPlaced') : t('orderReadyWa')}</h2>
-          {placed.id && (
-            <>
-              <p className="mb-0 mt-1.5 text-[14px] text-muted max-md:text-[13px]">{t('yourOrderNumber')}</p>
-              <p className="mb-0 mt-1 text-[26px] font-extrabold tracking-wide text-brand max-md:text-[22px]">{placed.id}</p>
-            </>
-          )}
+          <p className="mb-0 mt-1.5 text-[14px] text-muted max-md:text-[13px]">{t('yourOrderNumber')}</p>
+          <p className="mb-0 mt-1 text-[26px] font-extrabold tracking-wide text-brand max-md:text-[22px]">{placed.ref}</p>
           <p className="mb-0 mt-2 text-[13px] text-muted">
             {placed.saved
               ? `${t('total')} ${formatINR(placed.total)}. ${t('waOpenedNote')}`
@@ -198,15 +203,14 @@ export default function OrderModal({ items, onClose, onOrderPlaced, onSent }: Or
                 {copied ? t('copied') : t('copyMessage')} <span aria-hidden className="h-4 w-px bg-current opacity-30" /> <Copy size={14} aria-hidden />
               </button>
             </div>
-            {placed.id && (
-              <button
-                type="button"
-                onClick={() => setReceiptOpen(true)}
-                className="flex h-10 cursor-pointer items-center justify-center gap-2 rounded-full border-0 bg-brand/10 text-[13px] font-semibold text-brand transition-colors hover:bg-brand hover:text-white dark:bg-brand/20"
-              >
-                {t('viewReceipt')} <span aria-hidden className="h-4 w-px bg-current opacity-30" /> <ReceiptText size={14} aria-hidden />
-              </button>
-            )}
+            {/* Phase-4: receipt button always shown — uses ref (may be WA-XXXXXXXX if DB save failed). */}
+            <button
+              type="button"
+              onClick={() => setReceiptOpen(true)}
+              className="flex h-10 cursor-pointer items-center justify-center gap-2 rounded-full border-0 bg-brand/10 text-[13px] font-semibold text-brand transition-colors hover:bg-brand hover:text-white dark:bg-brand/20"
+            >
+              {t('viewReceipt')} <span aria-hidden className="h-4 w-px bg-current opacity-30" /> <ReceiptText size={14} aria-hidden />
+            </button>
             <p className="m-0 text-[11.5px] leading-snug text-muted">{t('laptopTip')} {settings.business.phone}</p>
             <button type="button" onClick={onSent} className="h-10 cursor-pointer border-0 bg-transparent text-[13px] font-semibold text-muted hover:text-ink">{t('done')}</button>
           </div>
