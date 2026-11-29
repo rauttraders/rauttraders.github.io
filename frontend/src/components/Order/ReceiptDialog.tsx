@@ -50,6 +50,7 @@ export default function ReceiptDialog({ order, onClose }: Props) {
     settings.whatsapp,
     order.id,
     new Date(order.createdAt),
+    order.customer,
   )
   const waHref = whatsappUrl(settings, waText)
 

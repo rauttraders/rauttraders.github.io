@@ -62,7 +62,14 @@ export default function BasketPage({ items, onClose, onQty, onRemove, onBrowse, 
         {recentOrders.map((o) => (
           <li key={o.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#ececf0] bg-[#faf7f7] px-3.5 py-2.5 dark:border-[#45464c] dark:bg-[#2b2c30]">
             <div className="min-w-0">
-              <p className="m-0 text-[13.5px] font-bold text-ink">{o.id} · <span className="text-brand">{formatINR(o.total)}</span></p>
+              <p className="m-0 text-[13.5px] font-bold text-ink">
+                {o.id} · <span className="text-brand">{formatINR(o.total)}</span>
+                {o.status === 'pending' && (
+                  <span className="ml-2 inline-flex items-center rounded-full bg-[#fdf0d5] px-2 py-0.5 text-[10.5px] font-semibold text-[#8a5a00] dark:bg-[#4a3a16] dark:text-[#f0c56b]">
+                    {t('pendingBadge')}
+                  </span>
+                )}
+              </p>
               <p className="m-0 mt-0.5 text-[11.5px] text-muted">
                 {new Date(o.createdAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })} · {o.items.reduce((s, i) => s + i.qty, 0)} {t('itemsLabel')}
               </p>

@@ -72,7 +72,6 @@ export default function App() {
           onClose={() => setOrdering(false)}
           onOrderPlaced={clearCart}
           onSent={() => {
-            clearCart()
             setOrdering(false)
             setMyOrderOpen(false)
           }}

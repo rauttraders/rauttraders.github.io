@@ -1,4 +1,4 @@
-import { ChevronDown, Copy, Download, IndianRupee, Package, ReceiptText, Search, ShoppingBag, Trash2 } from 'lucide-react'
+import { ChevronDown, Copy, Download, IndianRupee, Package, Plus, ReceiptText, RefreshCw, RotateCcw, Search, ShoppingBag, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useConfirm } from '../../components/ui/ConfirmDialog'
 import { useToast } from '../../components/ui/Toast'
@@ -7,11 +7,10 @@ import { formatINR } from '../../lib/format'
 import { useStore } from '../../store/StoreContext'
 import type { Order } from '../../store/types'
 import { inr } from '../analytics'
-import { btnDanger, btnSoft } from '../ui/Card'
+import { btnDanger, btnPrimary, btnSoft } from '../ui/Card'
 
 /**
- * Orders are a simple ledger: what was ordered, in what quantity, and the calculated total.
- * No customer details are stored or shown — the customer talks to the shop on WhatsApp.
+ * Orders are the shop ledger: ordered items, calculated total, and optional customer delivery contact details.
  */
 
 type Range = 'today' | '7' | '30' | 'all'
@@ -161,18 +160,104 @@ function OrderRow({ order, open, onToggle, onReceipt }: { order: Order; open: bo
 }
 
 export default function OrdersPage() {
-  const { orders } = useStore()
+  const { orders, products, refreshOrders, refreshAllOrders, createManualOrder, exportJson, deleteOrdersOlderThan } = useStore()
+  const confirm = useConfirm()
+  const toast = useToast()
   const [range, setRange] = useState<Range>('all')
   const [q, setQ] = useState('')
   const [openId, setOpenId] = useState<string | null>(null)
   const [receiptOrder, setReceiptOrder] = useState<Order | null>(null)
+  const [refreshing, setRefreshing] = useState(false)
+  const [showManual, setShowManual] = useState(false)
+  const [manualItems, setManualItems] = useState<{ id: string; qty: number }[]>([{ id: '', qty: 1 }])
+  const [manualName, setManualName] = useState('')
+  const [manualPhone, setManualPhone] = useState('')
+  const [manualEmail, setManualEmail] = useState('')
+  const [manualBusy, setManualBusy] = useState(false)
+  const [purgeMonths, setPurgeMonths] = useState(6)
+
+  const activeProducts = useMemo(() => products.filter((p) => p.active), [products])
 
   const rows = useMemo(() => {
     const t = q.trim().toLowerCase()
     return orders
-      .filter((o) => inRange(o, range) && (!t || `${o.id} ${o.items.map((i) => `${i.name} ${i.company}`).join(' ')}`.toLowerCase().includes(t)))
+      .filter((o) => {
+        if (!inRange(o, range)) return false
+        if (!t) return true
+        const hay = `${o.id} ${o.customer?.name ?? ''} ${o.customer?.phone ?? ''} ${o.customer?.email ?? ''} ${o.items.map((i) => `${i.name} ${i.company}`).join(' ')}`.toLowerCase()
+        return hay.includes(t)
+      })
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   }, [orders, range, q])
+
+  const doDeltaRefresh = async () => {
+    setRefreshing(true)
+    try { await refreshOrders() } finally { setRefreshing(false) }
+  }
+  const doFullReload = async () => {
+    setRefreshing(true)
+    try {
+      await refreshAllOrders()
+      toast.success('All orders reloaded')
+    } catch (e) {
+      toast.error((e as Error).message || 'Could not reload orders')
+    } finally {
+      setRefreshing(false)
+    }
+  }
+
+  const submitManualOrder = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const cleanLines = manualItems.filter((l) => l.id && l.qty >= 1)
+    if (!cleanLines.length) {
+      toast.error('Select at least one product and quantity.')
+      return
+    }
+    setManualBusy(true)
+    try {
+      const customer =
+        manualName.trim() || manualPhone.trim() || manualEmail.trim()
+          ? {
+              ...(manualName.trim() ? { name: manualName.trim() } : {}),
+              ...(manualPhone.trim() ? { phone: manualPhone.trim() } : {}),
+              ...(manualEmail.trim() ? { email: manualEmail.trim() } : {}),
+            }
+          : undefined
+      await createManualOrder({ items: cleanLines, customer })
+      setManualItems([{ id: '', qty: 1 }])
+      setManualName('')
+      setManualPhone('')
+      setManualEmail('')
+      setShowManual(false)
+    } catch (err) {
+      toast.error((err as Error).message || 'Could not save order')
+    } finally {
+      setManualBusy(false)
+    }
+  }
+
+  const runRetentionPurge = async () => {
+    const ok = await confirm({
+      tone: 'danger',
+      title: `Delete orders older than ${purgeMonths} months?`,
+      message: `We will download a full JSON backup first, then permanently delete non-sample orders older than ${purgeMonths} months from the database.`,
+      confirmLabel: 'Backup & delete old orders',
+    })
+    if (!ok) return
+    try {
+      const jsonText = await exportJson()
+      const url = URL.createObjectURL(new Blob([jsonText], { type: 'application/json' }))
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `raut-traders-backup-before-purge-${new Date().toISOString().slice(0, 10)}.json`
+      a.click()
+      URL.revokeObjectURL(url)
+      try { localStorage.setItem('rt-last-backup', new Date().toISOString()) } catch { /* ignore */ }
+      await deleteOrdersOlderThan(purgeMonths)
+    } catch (err) {
+      toast.error((err as Error).message || 'Could not purge old orders')
+    }
+  }
 
   const groups = useMemo(() => {
     const g: { label: string; items: Order[] }[] = []
@@ -222,20 +307,83 @@ export default function OrdersPage() {
         ))}
       </div>
 
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-center gap-2.5">
         <label className="relative block min-w-[220px] flex-1">
           <Search size={15} aria-hidden className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by order number or product" aria-label="Search orders" className="h-10 w-full rounded-full border border-transparent bg-white pl-10 pr-4 text-[13px] text-ink outline-none focus:border-brand dark:bg-[#34353a]" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search order ID, customer name/phone, or product" aria-label="Search orders" className="h-10 w-full rounded-full border border-transparent bg-white pl-10 pr-4 text-[13px] text-ink outline-none focus:border-brand dark:bg-[#34353a]" />
         </label>
+        <button type="button" onClick={() => setShowManual((v) => !v)} className={btnPrimary} title="Manually enter a WhatsApp order">Add order <span aria-hidden className="h-4 w-px shrink-0 bg-white/40" /> <Plus size={15} aria-hidden /></button>
+        <button type="button" disabled={refreshing} onClick={() => void doDeltaRefresh()} className={btnSoft} title="Check for newly placed orders">Refresh <span aria-hidden className="h-4 w-px shrink-0 bg-current opacity-30" /> <RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} aria-hidden /></button>
+        <button type="button" disabled={refreshing} onClick={() => void doFullReload()} className={btnSoft} title="Reload all orders from the server">Reload all <span aria-hidden className="h-4 w-px shrink-0 bg-current opacity-30" /> <RotateCcw size={14} aria-hidden /></button>
         <button type="button" onClick={exportCsv} disabled={!rows.length} className={btnSoft} title="Download the listed orders as CSV">Export <span aria-hidden className="h-4 w-px shrink-0 bg-current opacity-30" /> <Download size={15} aria-hidden /></button>
       </div>
 
-      <div role="group" aria-label="Filter by date" className="-mt-1 flex gap-2 overflow-x-auto pb-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        {RANGES.map((r) => (
-          <button key={r.key} type="button" aria-pressed={range === r.key} onClick={() => setRange(r.key)} className={tab(range === r.key)}>
-            {r.label}
-          </button>
-        ))}
+      {showManual && (
+        <form onSubmit={(e) => void submitManualOrder(e)} className="rounded-2xl border border-[#ececf0] bg-white p-5 shadow-[0_1px_3px_rgba(0,0,0,0.04)] dark:border-[#45464c] dark:bg-[#34353a]">
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="m-0 text-[15px] font-bold text-ink">Add WhatsApp order manually</h2>
+            <button type="button" onClick={() => setShowManual(false)} className="cursor-pointer border-0 bg-transparent text-xs font-semibold text-muted hover:text-ink">Cancel</button>
+          </div>
+          <div className="flex flex-col gap-2.5">
+            {manualItems.map((line, idx) => (
+              <div key={idx} className="flex flex-wrap items-center gap-2">
+                <select
+                  value={line.id}
+                  onChange={(e) => setManualItems((list) => list.map((x, j) => (j === idx ? { ...x, id: e.target.value } : x)))}
+                  aria-label="Product"
+                  className="h-10 min-w-[200px] flex-1 rounded-xl border border-line bg-[#fafafa] px-3 text-[13px] text-ink dark:bg-[#2a2b30]"
+                >
+                  <option value="">Select active product…</option>
+                  {activeProducts.map((p) => (
+                    <option key={p.id} value={p.id}>{p.name} ({formatINR(p.price)}{p.size ? ` · ${p.size}` : ''})</option>
+                  ))}
+                </select>
+                <input
+                  type="number"
+                  min={1}
+                  max={999}
+                  value={line.qty}
+                  onChange={(e) => setManualItems((list) => list.map((x, j) => (j === idx ? { ...x, qty: Math.max(1, Math.min(999, Number(e.target.value) || 1)) } : x)))}
+                  aria-label="Quantity"
+                  className="h-10 w-24 rounded-xl border border-line bg-[#fafafa] px-3 text-[13px] text-ink dark:bg-[#2a2b30]"
+                />
+                {manualItems.length > 1 && (
+                  <button type="button" onClick={() => setManualItems((list) => list.filter((_, j) => j !== idx))} className="cursor-pointer rounded-xl border border-line bg-transparent px-3 py-2 text-xs text-muted hover:text-[#c62f2c]">Remove</button>
+                )}
+              </div>
+            ))}
+            <button type="button" onClick={() => setManualItems((list) => [...list, { id: '', qty: 1 }])} className="w-fit cursor-pointer border-0 bg-transparent p-0 text-xs font-semibold text-brand hover:underline">+ Add another item</button>
+          </div>
+          <div className="mt-4 grid grid-cols-3 gap-2.5 max-sm:grid-cols-1">
+            <input value={manualName} onChange={(e) => setManualName(e.target.value)} placeholder="Customer name (optional)" className="h-10 rounded-xl border border-line bg-[#fafafa] px-3 text-[13px] text-ink dark:bg-[#2a2b30]" />
+            <input value={manualPhone} onChange={(e) => setManualPhone(e.target.value)} placeholder="Phone (optional)" className="h-10 rounded-xl border border-line bg-[#fafafa] px-3 text-[13px] text-ink dark:bg-[#2a2b30]" />
+            <input value={manualEmail} onChange={(e) => setManualEmail(e.target.value)} placeholder="Email (optional)" className="h-10 rounded-xl border border-line bg-[#fafafa] px-3 text-[13px] text-ink dark:bg-[#2a2b30]" />
+          </div>
+          <div className="mt-4 flex justify-end">
+            <button type="submit" disabled={manualBusy} className={btnPrimary}>{manualBusy ? 'Saving…' : 'Save order'}</button>
+          </div>
+        </form>
+      )}
+
+      <div className="-mt-1 flex flex-wrap items-center justify-between gap-2">
+        <div role="group" aria-label="Filter by date" className="flex gap-2 overflow-x-auto pb-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {RANGES.map((r) => (
+            <button key={r.key} type="button" aria-pressed={range === r.key} onClick={() => setRange(r.key)} className={tab(range === r.key)}>
+              {r.label}
+            </button>
+          ))}
+        </div>
+        <div className="flex items-center gap-2 text-xs text-muted">
+          <label className="flex items-center gap-1.5">
+            <span>Delete older than</span>
+            <select value={purgeMonths} onChange={(e) => setPurgeMonths(Number(e.target.value))} aria-label="Retention months" className="h-8 rounded-lg border border-line bg-white px-2 text-xs text-ink dark:bg-[#34353a]">
+              <option value={3}>3 months</option>
+              <option value={6}>6 months</option>
+              <option value={12}>12 months</option>
+            </select>
+          </label>
+          <button type="button" onClick={() => void runRetentionPurge()} className="h-8 cursor-pointer rounded-lg border border-[#c62f2c]/30 bg-[#fdeaea] px-2.5 text-xs font-semibold text-[#c62f2c] hover:bg-[#fbd5d5]">Clean up</button>
+        </div>
       </div>
 
       {groups.length === 0 ? (

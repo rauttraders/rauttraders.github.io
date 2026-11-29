@@ -58,6 +58,18 @@ export function saveRecentOrder(order: ReceiptOrder) {
   }
 }
 
+/** Upgrades a pending WA-... recent order to the server-confirmed RT-... order. */
+export function upgradeRecentOrder(oldId: string, confirmed: ReceiptOrder) {
+  try {
+    const existing = readValidEntries().filter((e) => e.order.id !== oldId && e.order.id !== confirmed.id)
+    const next: StoredOrder[] = [{ order: confirmed, expiresAt: Date.now() + ORDER_TTL_MS }, ...existing].slice(0, MAX_ORDERS)
+    localStorage.setItem(KEY, JSON.stringify(next))
+    window.dispatchEvent(new Event(EVENT))
+  } catch {
+    /* ignore storage blocked/full */
+  }
+}
+
 /** Removes only our recent-orders key from localStorage. */
 export function clearStoredRecentOrders() {
   try {

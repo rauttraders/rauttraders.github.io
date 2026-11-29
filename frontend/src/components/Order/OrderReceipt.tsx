@@ -17,6 +17,8 @@ export interface ReceiptOrder {
   items: OrderItem[]
   total: number
   customer?: OrderCustomerInfo
+  /** 'pending' when sent on WhatsApp during a server outage; defaults to 'confirmed'. */
+  status?: 'confirmed' | 'pending'
 }
 
 interface Props {
@@ -88,6 +90,7 @@ function BoxIllustration() {
 export default function OrderReceipt({ order, businessName = 'Raut Traders', businessPhone, businessAddress }: Props) {
   const { t } = useLanguage()
   const subtotal = order.items.reduce((s, i) => s + i.price * i.qty, 0)
+  const isPending = order.status === 'pending'
 
   return (
     <div
@@ -117,13 +120,12 @@ export default function OrderReceipt({ order, businessName = 'Raut Traders', bus
         <div className="flex items-center justify-between gap-3 py-5">
           <div>
             <div className="flex items-center gap-2 mb-1">
-              {/* Green confirmed badge */}
-              <span className="inline-flex items-center rounded-full bg-[#e6f9f1] px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-[#1baf7a]">
-                {t('confirmed')}
+              <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide ${isPending ? 'bg-[#fdf0d5] text-[#8a5a00]' : 'bg-[#e6f9f1] text-[#1baf7a]'}`}>
+                {isPending ? t('pendingBadge') : t('confirmed')}
               </span>
             </div>
             <h2 className="m-0 text-[18px] font-extrabold leading-tight text-[#111]">
-              {t('orderPlaced')}
+              {isPending ? t('orderReadyWa') : t('orderPlaced')}
             </h2>
             <p className="m-0 mt-0.5 text-[12px] text-[#596579]">{t('thankYouOrder')}</p>
           </div>
@@ -144,7 +146,7 @@ export default function OrderReceipt({ order, businessName = 'Raut Traders', bus
             <span className="text-right font-semibold text-[#111]">{fmt(order.createdAt)}</span>
 
             <span className="text-[#596579]">{t('status')}</span>
-            <span className="text-right font-semibold text-[#1baf7a]">{t('confirmed')}</span>
+            <span className={`text-right font-semibold ${isPending ? 'text-[#8a5a00]' : 'text-[#1baf7a]'}`}>{isPending ? t('awaitingConfirmation') : t('confirmed')}</span>
 
             {order.customer?.name && (
               <>

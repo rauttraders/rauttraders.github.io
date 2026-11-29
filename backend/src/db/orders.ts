@@ -12,14 +12,60 @@ const ORDER_ID = "'RT-' || (SELECT value FROM counters WHERE name = 'order')"
  * its lines go in ONE atomic batch, so order numbers never repeat even if two shops order at the same moment.
  */
 export interface Idempotency { key: string; fingerprint: string }
-export interface PlacedOrder { id: string; total: number; createdAt: string }
+export interface PlacedOrder { id: string; total: number; createdAt: string; items: OrderItemDTO[] }
 
-/** The order that an Idempotency-Key already produced, if any. */
-export const findIdempotent = (db: D1Database, key: string) =>
-  db
+type OrderRow = { id: string; created_at: string; total: number; sample: number; customer_name?: string; customer_phone?: string; customer_email?: string }
+type OrderItemRow = { order_id: string; product_id: string; name: string; company: string; category_id: string; size: string; price: number; qty: number }
+
+function hydrateOrders(orderRows: OrderRow[], itemRows: OrderItemRow[]): OrderDTO[] {
+  const lines = new Map<string, OrderItemDTO[]>()
+  for (const r of itemRows) {
+    const list = lines.get(r.order_id) ?? []
+    list.push({ id: r.product_id, name: r.name, company: r.company, categoryId: r.category_id, size: r.size, price: r.price, qty: r.qty })
+    lines.set(r.order_id, list)
+  }
+  return orderRows.map((o) => {
+    const customer: OrderCustomerDTO | undefined =
+      o.customer_name || o.customer_phone || o.customer_email
+        ? {
+            ...(o.customer_name ? { name: o.customer_name } : {}),
+            ...(o.customer_phone ? { phone: o.customer_phone } : {}),
+            ...(o.customer_email ? { email: o.customer_email } : {}),
+          }
+        : undefined
+    return {
+      id: o.id,
+      createdAt: o.created_at,
+      items: lines.get(o.id) ?? [],
+      total: o.total,
+      ...(customer ? { customer } : {}),
+      ...(o.sample ? { sample: true } : {}),
+    }
+  })
+}
+
+/** The order that an Idempotency-Key already produced, if any (with its stored line items). */
+export async function findIdempotent(db: D1Database, key: string): Promise<(PlacedOrder & { fingerprint: string }) | null> {
+  const head = await db
     .prepare('SELECT i.order_id AS id, i.fingerprint, o.total, o.created_at AS createdAt FROM idempotency i JOIN orders o ON o.id = i.order_id WHERE i.key = ?1')
     .bind(key)
-    .first<PlacedOrder & { fingerprint: string }>()
+    .first<{ id: string; fingerprint: string; total: number; createdAt: string }>()
+  if (!head) return null
+  const itemRes = await db
+    .prepare('SELECT product_id, name, company, category_id, size, price, qty FROM order_items WHERE order_id = ?1')
+    .bind(head.id)
+    .all<{ product_id: string; name: string; company: string; category_id: string; size: string; price: number; qty: number }>()
+  const items: OrderItemDTO[] = itemRes.results.map((r) => ({
+    id: r.product_id,
+    name: r.name,
+    company: r.company,
+    categoryId: r.category_id,
+    size: r.size,
+    price: r.price,
+    qty: r.qty,
+  }))
+  return { ...head, items }
+}
 
 export async function placeOrder(
   db: D1Database,
@@ -39,6 +85,15 @@ export async function placeOrder(
     return { orderId: '', productId: p.id, name: p.name, company: p.company, categoryId: p.category_id, size: p.size, price: p.price, qty: l.qty }
   })
   const total = items.reduce((s, i) => s + i.price * i.qty, 0)
+  const dtoItems: OrderItemDTO[] = items.map((i) => ({
+    id: i.productId,
+    name: i.name,
+    company: i.company,
+    categoryId: i.categoryId,
+    size: i.size,
+    price: i.price,
+    qty: i.qty,
+  }))
 
   const statements = [
     db.prepare("UPDATE counters SET value = value + 1 WHERE name = 'order'"),
@@ -64,45 +119,26 @@ export async function placeOrder(
     res = await db.batch(statements)
   } catch (e) {
     const prior = idem ? await findIdempotent(db, idem.key) : null
-    if (prior) return { id: prior.id, total: prior.total, createdAt: prior.createdAt, replayed: { fingerprint: prior.fingerprint } }
+    if (prior) return { id: prior.id, total: prior.total, createdAt: prior.createdAt, items: prior.items, replayed: { fingerprint: prior.fingerprint } }
     throw e
   }
   const row = res[res.length - 1].results[0] as { id: string; created_at: string }
-  return { id: row.id, total, createdAt: row.created_at }
+  return { id: row.id, total, createdAt: row.created_at, items: dtoItems }
 }
 
 export async function listOrders(db: D1Database, limit = 2000): Promise<OrderDTO[]> {
-  const [orders, items] = await db.batch([
-    db.prepare('SELECT id, created_at, total, sample, customer_name, customer_phone, customer_email FROM orders ORDER BY created_at DESC, id DESC LIMIT ?1').bind(limit),
-    db.prepare(
-      `SELECT order_id, product_id, name, company, category_id, size, price, qty FROM order_items
-       WHERE order_id IN (SELECT id FROM orders ORDER BY created_at DESC, id DESC LIMIT ?1)`,
-    ).bind(limit),
-  ])
-  const lines = new Map<string, OrderItemDTO[]>()
-  for (const r of items.results as { order_id: string; product_id: string; name: string; company: string; category_id: string; size: string; price: number; qty: number }[]) {
-    const list = lines.get(r.order_id) ?? []
-    list.push({ id: r.product_id, name: r.name, company: r.company, categoryId: r.category_id, size: r.size, price: r.price, qty: r.qty })
-    lines.set(r.order_id, list)
-  }
-  return (orders.results as { id: string; created_at: string; total: number; sample: number; customer_name?: string; customer_phone?: string; customer_email?: string }[]).map((o) => {
-    const customer: OrderCustomerDTO | undefined =
-      o.customer_name || o.customer_phone || o.customer_email
-        ? {
-            ...(o.customer_name ? { name: o.customer_name } : {}),
-            ...(o.customer_phone ? { phone: o.customer_phone } : {}),
-            ...(o.customer_email ? { email: o.customer_email } : {}),
-          }
-        : undefined
-    return {
-      id: o.id,
-      createdAt: o.created_at,
-      items: lines.get(o.id) ?? [],
-      total: o.total,
-      ...(customer ? { customer } : {}),
-      ...(o.sample ? { sample: true } : {}),
-    }
-  })
+  // Fetch order headers first, then fetch items strictly for those ids (avoids double-scanning orders).
+  const orders = await db
+    .prepare('SELECT id, created_at, total, sample, customer_name, customer_phone, customer_email FROM orders ORDER BY created_at DESC, id DESC LIMIT ?1')
+    .bind(limit)
+    .all<OrderRow>()
+  if (orders.results.length === 0) return []
+  const ids = orders.results.map((o) => o.id)
+  const items = await db
+    .prepare('SELECT order_id, product_id, name, company, category_id, size, price, qty FROM order_items WHERE order_id IN (SELECT value FROM json_each(?1))')
+    .bind(JSON.stringify(ids))
+    .all<OrderItemRow>()
+  return hydrateOrders(orders.results, items.results)
 }
 
 export async function deleteOrder(db: D1Database, id: string): Promise<void> {
@@ -110,41 +146,33 @@ export async function deleteOrder(db: D1Database, id: string): Promise<void> {
 }
 
 /**
- * Phase-3: Returns only orders created after `since` (ISO timestamp).
- * Used by the admin poll endpoint so only new rows are transferred instead of the full 2000-row list every 30 seconds.
+ * Deletes real (non-sample) orders older than `cutoffIso` cleanly with their items and idempotency rows.
+ */
+export async function deleteOrdersOlderThan(db: D1Database, cutoffIso: string): Promise<number> {
+  const [, , delOrders] = await db.batch([
+    db.prepare('DELETE FROM idempotency WHERE order_id IN (SELECT id FROM orders WHERE sample = 0 AND created_at < ?1)').bind(cutoffIso),
+    db.prepare('DELETE FROM order_items WHERE order_id IN (SELECT id FROM orders WHERE sample = 0 AND created_at < ?1)').bind(cutoffIso),
+    db.prepare('DELETE FROM orders WHERE sample = 0 AND created_at < ?1').bind(cutoffIso),
+  ])
+  return delOrders.meta?.changes ?? 0
+}
+
+/**
+ * Phase-3: Returns orders created at or after `since` (ISO timestamp), ordered ascending, capped at `limit`.
+ * Reads ~1 index row when nothing is new; uses `>=` so orders sharing a timestamp boundary are never skipped.
  */
 export async function listOrdersSince(db: D1Database, since: string, limit = 200): Promise<OrderDTO[]> {
-  const [orders, items] = await db.batch([
-    db.prepare('SELECT id, created_at, total, sample, customer_name, customer_phone, customer_email FROM orders WHERE created_at > ?1 ORDER BY created_at ASC, id ASC LIMIT ?2').bind(since, limit),
-    db.prepare(
-      `SELECT order_id, product_id, name, company, category_id, size, price, qty FROM order_items
-       WHERE order_id IN (SELECT id FROM orders WHERE created_at > ?1 ORDER BY created_at ASC, id ASC LIMIT ?2)`,
-    ).bind(since, limit),
-  ])
-  const lines = new Map<string, OrderItemDTO[]>()
-  for (const r of items.results as { order_id: string; product_id: string; name: string; company: string; category_id: string; size: string; price: number; qty: number }[]) {
-    const list = lines.get(r.order_id) ?? []
-    list.push({ id: r.product_id, name: r.name, company: r.company, categoryId: r.category_id, size: r.size, price: r.price, qty: r.qty })
-    lines.set(r.order_id, list)
-  }
-  return (orders.results as { id: string; created_at: string; total: number; sample: number; customer_name?: string; customer_phone?: string; customer_email?: string }[]).map((o) => {
-    const customer: OrderCustomerDTO | undefined =
-      o.customer_name || o.customer_phone || o.customer_email
-        ? {
-            ...(o.customer_name ? { name: o.customer_name } : {}),
-            ...(o.customer_phone ? { phone: o.customer_phone } : {}),
-            ...(o.customer_email ? { email: o.customer_email } : {}),
-          }
-        : undefined
-    return {
-      id: o.id,
-      createdAt: o.created_at,
-      items: lines.get(o.id) ?? [],
-      total: o.total,
-      ...(customer ? { customer } : {}),
-      ...(o.sample ? { sample: true } : {}),
-    }
-  })
+  const orders = await db
+    .prepare('SELECT id, created_at, total, sample, customer_name, customer_phone, customer_email FROM orders WHERE created_at >= ?1 ORDER BY created_at ASC, id ASC LIMIT ?2')
+    .bind(since, limit)
+    .all<OrderRow>()
+  if (orders.results.length === 0) return []
+  const ids = orders.results.map((o) => o.id)
+  const items = await db
+    .prepare('SELECT order_id, product_id, name, company, category_id, size, price, qty FROM order_items WHERE order_id IN (SELECT value FROM json_each(?1))')
+    .bind(JSON.stringify(ids))
+    .all<OrderItemRow>()
+  return hydrateOrders(orders.results, items.results)
 }
 
 export async function clearSampleOrders(db: D1Database): Promise<void> {

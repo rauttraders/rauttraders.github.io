@@ -1,13 +1,14 @@
-import { CheckCircle2, ChevronDown, Copy, Globe, MessageCircle, ReceiptText, TriangleAlert, X } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { CheckCircle2, ChevronDown, Copy, Globe, MessageCircle, ReceiptText, RefreshCw, TriangleAlert, X } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError } from '../../lib/api'
 import { formatINR } from '../../lib/format'
 import { whatsappUrl, whatsappWebUrl } from '../../lib/links'
 import { basketTotal, buildBasketMessage } from '../../lib/order'
 import { useStore } from '../../store/StoreContext'
-import type { OrderCustomerInfo } from '../../store/types'
+import type { OrderCustomerInfo, OrderItem } from '../../store/types'
 import { useLanguage } from '../../hooks/useLanguage'
-import { saveRecentOrder } from '../../hooks/useRecentOrders'
+import { enqueuePendingOrder, removePendingOrder } from '../../hooks/usePendingOrders'
+import { saveRecentOrder, upgradeRecentOrder } from '../../hooks/useRecentOrders'
 import type { BasketItem } from '../Navbar/BasketMenu'
 import Field from './Field'
 import ReceiptDialog from './ReceiptDialog'
@@ -29,10 +30,11 @@ interface OrderModalProps {
 
 interface Placed {
   id?: string
-  /** Phase-4: stable fallback ref shown when DB save failed (WA-XXXXXXXX). Always defined. */
+  /** Stable reference: server RT-xxxx id when saved, otherwise fallback WA-XXXXXXXX. */
   ref: string
   total: number
-  items: BasketItem[]
+  items: OrderItem[]
+  basketItems: BasketItem[]
   customer?: OrderCustomerInfo
   /** The order message text (for "Copy message"). */
   text: string
@@ -40,7 +42,8 @@ interface Placed {
   webUrl: string
   /** ISO timestamp captured once at order-time — not re-computed on render. */
   createdAt: string
-  /** False when the shop's server couldn't be reached: the WhatsApp message still works, but nothing is in the admin panel. */
+  status: 'confirmed' | 'pending'
+  /** False when the shop's server couldn't be reached: the WhatsApp message still works, and auto-retry runs. */
   saved: boolean
 }
 
@@ -59,6 +62,9 @@ export default function OrderModal({ items, onClose, onOrderPlaced, onSent }: Or
   const [placed, setPlaced] = useState<Placed | null>(null)
   const [copied, setCopied] = useState(false)
   const [receiptOpen, setReceiptOpen] = useState(false)
+  const [retrying, setRetrying] = useState(false)
+  const [retryNote, setRetryNote] = useState('')
+  const retryStopped = useRef(false)
   const [showDetails, setShowDetails] = useState(false)
   const [fullName, setFullName] = useState('')
   const [phone, setPhone] = useState('')
@@ -76,6 +82,79 @@ export default function OrderModal({ items, onClose, onOrderPlaced, onSent }: Or
       document.body.style.overflow = prev
     }
   }, [onClose, onSent, placed])
+
+  const retrySaveOrder = useCallback(
+    async (manual = false) => {
+      if (!placed || placed.status !== 'pending' || retrying || retryStopped.current) return
+      setRetrying(true)
+      if (manual) setRetryNote('')
+      try {
+        const res = await placeOrder({
+          key: orderKey.current,
+          items: placed.items.map((i) => ({ id: i.id, qty: i.qty })),
+          customer: placed.customer,
+        })
+        removePendingOrder(orderKey.current)
+        const mrpMap = new Map(placed.basketItems.map((b) => [b.id, b]))
+        const upgradedBasket: BasketItem[] = res.items.map((i) => ({
+          id: i.id,
+          name: i.name,
+          company: i.company,
+          size: i.size,
+          price: i.price,
+          qty: i.qty,
+          mrp: mrpMap.get(i.id)?.mrp,
+        }))
+        const whenDate = new Date(res.createdAt)
+        const text = buildBasketMessage(upgradedBasket, settings.business, settings.whatsapp, res.id, whenDate, placed.customer)
+        upgradeRecentOrder(placed.ref, {
+          id: res.id,
+          createdAt: res.createdAt,
+          items: res.items,
+          total: res.total,
+          ...(placed.customer ? { customer: placed.customer } : {}),
+          status: 'confirmed',
+        })
+        setPlaced((cur) =>
+          cur
+            ? {
+                ...cur,
+                id: res.id,
+                ref: res.id,
+                total: res.total,
+                items: res.items,
+                basketItems: upgradedBasket,
+                createdAt: res.createdAt,
+                text,
+                waUrl: whatsappUrl(settings, text),
+                webUrl: whatsappWebUrl(settings, text),
+                status: 'confirmed',
+                saved: true,
+              }
+            : cur,
+        )
+        setRetryNote(t('retrySavedSuccess'))
+      } catch (err) {
+        if (err instanceof ApiError && err.status >= 400 && err.status < 500) {
+          retryStopped.current = true
+          if (manual) setRetryNote(err.message)
+        } else if (manual) {
+          setRetryNote(t('retryFailed'))
+        }
+      } finally {
+        setRetrying(false)
+      }
+    },
+    [placeOrder, placed, retrying, settings, t],
+  )
+
+  // Auto-retry while the confirmation dialog stays open on a pending order (~5 s, 20 s, 60 s).
+  useEffect(() => {
+    if (!placed || placed.status !== 'pending' || retryStopped.current) return
+    const delays = [5_000, 20_000, 60_000]
+    const timers = delays.map((ms) => window.setTimeout(() => void retrySaveOrder(false), ms))
+    return () => timers.forEach((tId) => window.clearTimeout(tId))
+  }, [placed, retrySaveOrder])
 
   const submit = async () => {
     const trimmedName = fullName.trim()
@@ -103,13 +182,13 @@ export default function OrderModal({ items, onClose, onOrderPlaced, onSent }: Or
     setError('')
     // Open the chat tab right now, inside the tap, so the browser doesn't block it; it gets its address once the order is saved.
     const tab = window.open('', '_blank')
-    // Phase-4: stable fallback ref always available even when the server is down.
     const fallbackRef = `WA-${orderKey.current.slice(0, 8).toUpperCase()}`
-    const orderCreatedAt = new Date().toISOString()
-    let id: string | undefined
+    const clientItemsSnapshot = items.map((i) => ({ ...i }))
+
     let saved = true
+    let serverRes: Awaited<ReturnType<typeof placeOrder>> | undefined
     try {
-      id = (await placeOrder({ key: orderKey.current, items: items.map((i) => ({ id: i.id, qty: i.qty })), customer })).id
+      serverRes = await placeOrder({ key: orderKey.current, items: items.map((i) => ({ id: i.id, qty: i.qty })), customer })
     } catch (err) {
       if (err instanceof ApiError && err.status >= 400 && err.status < 500) {
         tab?.close()
@@ -117,34 +196,85 @@ export default function OrderModal({ items, onClose, onOrderPlaced, onSent }: Or
         setBusy(false)
         return
       }
-      saved = false // server unreachable: still send the WhatsApp message so the order isn't lost
+      saved = false
     }
-    const displayRef = id ?? fallbackRef
-    const snapshotItems = items.map((i) => ({ ...i }))
-    const text = buildBasketMessage(snapshotItems, settings.business, settings.whatsapp, displayRef, undefined, customer)
+
+    const displayRef = serverRes?.id ?? fallbackRef
+    const finalCreatedAt = serverRes?.createdAt ?? new Date().toISOString()
+    const finalTotal = serverRes?.total ?? total
+    const mrpById = new Map(clientItemsSnapshot.map((i) => [i.id, i.mrp]))
+    const finalOrderItems: OrderItem[] = serverRes
+      ? serverRes.items
+      : clientItemsSnapshot.map((i) => ({
+          id: i.id,
+          name: i.name,
+          company: i.company ?? '',
+          categoryId: '',
+          size: i.size ?? '',
+          price: i.price,
+          qty: i.qty,
+        }))
+    const msgItems: BasketItem[] = finalOrderItems.map((i) => ({
+      id: i.id,
+      name: i.name,
+      company: i.company,
+      size: i.size,
+      price: i.price,
+      qty: i.qty,
+      mrp: mrpById.get(i.id),
+    }))
+    const status: 'confirmed' | 'pending' = saved ? 'confirmed' : 'pending'
+
+    const text = buildBasketMessage(msgItems, settings.business, settings.whatsapp, displayRef, new Date(finalCreatedAt), customer)
     const waUrl = whatsappUrl(settings, text)
-    // Phase-4: save receipt BEFORE clearing basket so it's never lost.
+
+    let pendingPersisted = false
+    if (!saved) {
+      pendingPersisted = enqueuePendingOrder({
+        key: orderKey.current,
+        items: clientItemsSnapshot.map((i) => ({ id: i.id, qty: i.qty })),
+        ...(customer ? { customer } : {}),
+        fallbackRef,
+        total: finalTotal,
+        createdAt: finalCreatedAt,
+      })
+    } else {
+      removePendingOrder(orderKey.current)
+    }
+
     saveRecentOrder({
       id: displayRef,
-      createdAt: orderCreatedAt,
-      items: snapshotItems.map((i) => ({
-        id: i.id,
-        name: i.name,
-        company: i.company ?? '',
-        categoryId: '',
-        size: i.size ?? '',
-        price: i.price,
-        qty: i.qty,
-      })),
-      total,
+      createdAt: finalCreatedAt,
+      items: finalOrderItems,
+      total: finalTotal,
       ...(customer ? { customer } : {}),
+      status,
     })
-    // Clear the active basket right away so localStorage & the cart badge only retain recent orders after completion.
-    onOrderPlaced?.()
-    setPlaced({ id, ref: displayRef, total, items: snapshotItems, customer, text, waUrl, webUrl: whatsappWebUrl(settings, text), createdAt: orderCreatedAt, saved })
-    setBusy(false)
+
+    const waOpened = Boolean(tab && !tab.closed)
     if (tab && !tab.closed) tab.location.href = waUrl
     else window.location.href = waUrl
+
+    // Clear the basket only if persisted on server OR written to pending queue + WhatsApp opened/navigated.
+    if (saved || (pendingPersisted && (waOpened || Boolean(waUrl)))) {
+      onOrderPlaced?.()
+    }
+
+    setPlaced({
+      id: serverRes?.id,
+      ref: displayRef,
+      total: finalTotal,
+      items: finalOrderItems,
+      basketItems: msgItems,
+      customer,
+      text,
+      waUrl,
+      webUrl: whatsappWebUrl(settings, text),
+      createdAt: finalCreatedAt,
+      status,
+      saved,
+    })
+    setBusy(false)
   }
 
   const copy = async () => {
@@ -171,9 +301,10 @@ export default function OrderModal({ items, onClose, onOrderPlaced, onSent }: Or
             order={{
               id: placed.ref,
               createdAt: placed.createdAt,
-              items: placed.items.map(i => ({ id: i.id, name: i.name, company: i.company ?? '', categoryId: '', size: i.size ?? '', price: i.price, qty: i.qty })),
+              items: placed.items,
               total: placed.total,
               ...(placed.customer ? { customer: placed.customer } : {}),
+              status: placed.status,
             }}
             onClose={() => setReceiptOpen(false)}
           />
@@ -191,6 +322,11 @@ export default function OrderModal({ items, onClose, onOrderPlaced, onSent }: Or
               ? `${t('total')} ${formatINR(placed.total)}. ${t('waOpenedNote')}`
               : `${t('total')} ${formatINR(placed.total)}. ${t('waFallbackNote')}`}
           </p>
+          {retryNote && (
+            <p className={`mb-0 mt-2 text-[12px] font-semibold ${placed.saved ? 'text-[#1c6b3c] dark:text-[#7fd6a1]' : 'text-[#8a5a00] dark:text-[#f0c56b]'}`}>
+              {retryNote}
+            </p>
+          )}
           <div className="mt-6 flex flex-col gap-2.5">
             <a href={placed.waUrl} target="_blank" rel="noopener noreferrer" className="flex h-[46px] items-center justify-center gap-2 rounded-full bg-brand text-sm font-semibold text-white no-underline shadow-[0_4px_12px_rgba(239,83,80,0.35)] transition-colors hover:bg-brand-hover">
               {t('openWaAgain')} <span aria-hidden className="h-5 w-px bg-white/50" /> <MessageCircle size={16} aria-hidden />
@@ -203,7 +339,6 @@ export default function OrderModal({ items, onClose, onOrderPlaced, onSent }: Or
                 {copied ? t('copied') : t('copyMessage')} <span aria-hidden className="h-4 w-px bg-current opacity-30" /> <Copy size={14} aria-hidden />
               </button>
             </div>
-            {/* Phase-4: receipt button always shown — uses ref (may be WA-XXXXXXXX if DB save failed). */}
             <button
               type="button"
               onClick={() => setReceiptOpen(true)}
@@ -211,6 +346,16 @@ export default function OrderModal({ items, onClose, onOrderPlaced, onSent }: Or
             >
               {t('viewReceipt')} <span aria-hidden className="h-4 w-px bg-current opacity-30" /> <ReceiptText size={14} aria-hidden />
             </button>
+            {placed.status === 'pending' && (
+              <button
+                type="button"
+                disabled={retrying}
+                onClick={() => void retrySaveOrder(true)}
+                className="flex h-10 cursor-pointer items-center justify-center gap-2 rounded-full border border-[#8a5a00]/30 bg-[#fdf0d5] text-[13px] font-semibold text-[#8a5a00] transition-colors hover:bg-[#fae4b8] disabled:opacity-60 dark:border-[#f0c56b]/30 dark:bg-[#4a3a16] dark:text-[#f0c56b]"
+              >
+                {retrying ? t('retrying') : t('retrySaving')} <RefreshCw size={14} className={retrying ? 'animate-spin' : ''} aria-hidden />
+              </button>
+            )}
             <p className="m-0 text-[11.5px] leading-snug text-muted">{t('laptopTip')} {settings.business.phone}</p>
             <button type="button" onClick={onSent} className="h-10 cursor-pointer border-0 bg-transparent text-[13px] font-semibold text-muted hover:text-ink">{t('done')}</button>
           </div>

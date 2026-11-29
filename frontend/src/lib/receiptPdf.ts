@@ -220,20 +220,21 @@ export async function generateReceiptPdfFile(order: ReceiptOrder, biz: PdfBusine
   ctx.textAlign = 'left'
 
   let y = headerH + 40
+  const isPending = order.status === 'pending'
 
-  ctx.fillStyle = '#e6f9f1'
-  roundRectPath(ctx, padX, y, 148, 36, 18)
+  ctx.fillStyle = isPending ? '#fdf0d5' : '#e6f9f1'
+  roundRectPath(ctx, padX, y, isPending ? 260 : 148, 36, 18)
   ctx.fill()
-  ctx.fillStyle = '#1baf7a'
+  ctx.fillStyle = isPending ? '#8a5a00' : '#1baf7a'
   ctx.font = `700 19px ${font}`
   ctx.textAlign = 'center'
-  ctx.fillText('CONFIRMED', padX + 74, y + 25)
+  ctx.fillText(isPending ? 'AWAITING CONFIRMATION' : 'CONFIRMED', padX + (isPending ? 130 : 74), y + 25)
   ctx.textAlign = 'left'
 
   y += 66
   ctx.fillStyle = '#111111'
   ctx.font = `800 36px ${font}`
-  ctx.fillText('Order placed!', padX, y)
+  ctx.fillText(isPending ? 'Order ready on WhatsApp' : 'Order placed!', padX, y)
 
   y += 34
   ctx.fillStyle = '#596579'
@@ -283,7 +284,7 @@ export async function generateReceiptPdfFile(order: ReceiptOrder, biz: PdfBusine
 
   drawRow('Order ID', order.id, '#ef5350')
   drawRow('Date & Time', fmtDate, '#111111', false)
-  drawRow('Status', 'Confirmed', '#1baf7a')
+  drawRow('Status', isPending ? 'Sent on WhatsApp, awaiting confirmation' : 'Confirmed', isPending ? '#8a5a00' : '#1baf7a')
   for (const [lbl, val] of customerRows) {
     drawRow(lbl, val, '#111111', false)
   }
