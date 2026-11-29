@@ -105,7 +105,7 @@ if (!CHROME) {
     hostile.brands[0].name = X3
     hostile.slides[0].title = X2
     hostile.settings = { business: { name: X1, tagline: X2, address: X3, phone: '+91 1")}alert(1)//', email: 'a@b.c" onmouseover="window.__xss=4', whatsappNumber: '9198765"><script>window.__xss=5</script>', hours: X1, lat: 18.52, lng: 73.85 }, hero: { line1: X1, line2: X2, highlight: X3, description: X1, badges: [X1, X2], primaryLabel: X1, secondaryLabel: X2 }, about: { title: X1, intro: X2, highlights: [] }, contact: { title: X3, text: X1 }, shop: { title: X2, text: X3 } }
-    let r = await admin.put('/api/admin/state', hostile)
+    let r = await admin.putState(hostile)
     check('(setup) hostile text was saved so the pages have something to choke on', r.status === 200, `${r.status} ${JSON.stringify(r.data)}`)
 
     // ── T2: does injected text run?

@@ -56,6 +56,13 @@ export class Client {
   del(path, opts) { return this.call('DELETE', path, undefined, { json: true, ...opts }) }
 
   login(user, pass) { return this.post('/api/admin/login', { user, pass }) }
+
+  /** Fetches the latest catalogue version and puts the updated catalogue (tests 428/409 call `.put('/api/admin/state', ...)` directly). */
+  async putState(body, opts) {
+    const cur = await this.get('/api/admin/state')
+    const version = cur.data?.version ?? 1
+    return this.put('/api/admin/state', { ...body, version }, opts)
+  }
 }
 
 export const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='

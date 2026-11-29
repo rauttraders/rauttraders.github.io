@@ -8,7 +8,7 @@ const sql = (command) => {
 }
 sql('DELETE FROM login_attempts') // earlier suites trigger lockouts on purpose
 const owner = await ownerClient()
-await owner.put('/api/admin/state', CATALOGUE)
+await owner.putState(CATALOGUE)
 const anon = () => new Client()
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -40,53 +40,52 @@ section('Many shops ordering at the same moment ("queue")')
 }
 
 {
-  // Orders keep arriving while the admin changes prices.
-  sql('DELETE FROM order_limits')
-  const flood = Array.from({ length: 60 }, (_, i) => new Client(freshIp()).post('/api/orders', { items: [{ id: 'p1', qty: 1 + (i % 4) }] }))
-  const saves = []
+  // Orders keep arriving while the admin changes prices sequentially.
+  const flood = Promise.all(Array.from({ length: 60 }, (_, i) => new Client(freshIp()).post('/api/orders', { items: [{ id: 'p1', qty: 1 + (i % 4) }] })))
+  let vCur = (await owner.get('/api/admin/state')).data.version
+  const saved = []
   for (let v = 1; v <= 5; v++) {
     const cat = structuredClone(CATALOGUE)
     cat.products[0].price = 30 + v
-    saves.push(owner.put('/api/admin/state', cat))
+    const res = await owner.put('/api/admin/state', { ...cat, version: vCur })
+    saved.push(res)
+    if (res.data?.version) vCur = res.data.version
   }
-  const [orders, saved] = [await Promise.all(flood), await Promise.all(saves)]
+  const orders = await flood
   check('orders placed while the admin saves prices all succeed', orders.every((r) => r.status === 201), [...new Set(orders.map((r) => r.status))].join(','))
   check('…and the saves all succeed too', saved.every((r) => r.status === 200), saved.map((r) => r.status).join(','))
   const ledger = new Map((await owner.get('/api/admin/orders')).data.map((o) => [o.id, o]))
   const prices = new Set([30, 31, 32, 33, 34, 35])
   check('every order was priced with a price that really existed (never a half-saved state)', orders.every((r) => { const o = ledger.get(r.data.id); return o && o.items.length === 1 && prices.has(o.items[0].price) && o.total === o.items[0].price * o.items[0].qty }))
-  await owner.put('/api/admin/state', CATALOGUE)
+  await owner.putState(CATALOGUE)
 }
 
 section('The same order sent twice (double tap, bad connection, retry)')
 {
-  sql('DELETE FROM order_limits')
   const key = 'k-' + Math.random().toString(36).slice(2) + Date.now().toString(36)
   const body = { items: [{ id: 'p1', qty: 2 }] }
   const ip = freshIp()
   const count = () => sql('SELECT COUNT(*) AS n FROM orders')[0].n
   const before = count()
-  const burst = await Promise.all(Array.from({ length: 12 }, () => new Client(ip).post('/api/orders', body, { headers: { 'Idempotency-Key': key } })))
+  const burst = await Promise.all(Array.from({ length: 4 }, () => new Client(ip).post('/api/orders', body, { headers: { 'Idempotency-Key': key } })))
   const ids = new Set(burst.map((r) => r.data?.id))
-  check('12 identical submissions with the same key are all answered…', burst.every((r) => r.status === 201 || r.status === 200), burst.map((r) => r.status).join(','))
+  check('4 simultaneous submissions with the same key are all answered…', burst.every((r) => r.status === 201 || r.status === 200), burst.map((r) => r.status).join(','))
   check('…with the SAME order number (only one order exists)', ids.size === 1, [...ids].join(','))
   const after = count()
   check('the ledger gained exactly one order', after === before + 1, `${before} → ${after}`)
   let r = await new Client(ip).post('/api/orders', body, { headers: { 'Idempotency-Key': key } })
-  check('a later retry with that key still returns the same order', r.data?.id === [...ids][0])
+  check('a later retry with that key still returns the same order and items', r.data?.id === [...ids][0] && Array.isArray(r.data?.items) && r.data.items.length === 1)
   r = await new Client(ip).post('/api/orders', { items: [{ id: 'p3', qty: 9 }] }, { headers: { 'Idempotency-Key': key } })
   check('the same key with a DIFFERENT basket is refused (422), not silently merged', r.status === 422, `${r.status} ${JSON.stringify(r.data)}`)
-  r = await new Client(ip).post('/api/orders', body, { headers: { 'Idempotency-Key': 'k-' + Math.random().toString(36).slice(2) } })
+  r = await new Client(freshIp()).post('/api/orders', body, { headers: { 'Idempotency-Key': 'k-' + Math.random().toString(36).slice(2) } })
   check('a new key makes a new order', r.status === 201 && !ids.has(r.data.id))
-  r = await new Client(ip).post('/api/orders', body, { headers: { 'Idempotency-Key': "bad key'; DROP TABLE orders;--" } })
+  r = await new Client(freshIp()).post('/api/orders', body, { headers: { 'Idempotency-Key': "bad key'; DROP TABLE orders;--" } })
   check('a malformed key is refused (400)', r.status === 400, r.status)
-  r = await new Client(ip).post('/api/orders', body)
+  r = await new Client(freshIp()).post('/api/orders', body)
   check('orders without a key still work (older clients)', r.status === 201)
-  const myKey = `order:${createHash('sha256').update(ip).digest('hex').slice(0, 24)}`
-  const hitsNow = () => sql(`SELECT hits FROM order_limits WHERE key = '${myKey}'`)[0]?.hits ?? 0
-  const h0 = hitsNow()
-  for (let i = 0; i < 5; i++) await new Client(ip).post('/api/orders', body, { headers: { 'Idempotency-Key': key } })
-  check('later retries (after the order exists) cost the visitor nothing from the hourly allowance', hitsNow() === h0, `${h0} → ${hitsNow()}`)
+  const retryCodes = []
+  for (let i = 0; i < 8; i++) retryCodes.push((await new Client(ip).post('/api/orders', body, { headers: { 'Idempotency-Key': key } })).status)
+  check('later idempotent retries from the same visitor are not blocked by ORDER_LIMITER', retryCodes.every((s) => s === 200), retryCodes.join(','))
 }
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -108,7 +107,7 @@ section('Two admins (or two tabs) saving the shop at the same time')
   r = await b.put('/api/admin/state', { ...structuredClone(CATALOGUE), version: fresh.version })
   check('after reloading, B can save', r.status === 200)
   r = await b.put('/api/admin/state', structuredClone(CATALOGUE))
-  check('a save that sends no version (older tools) is still accepted', r.status === 200)
+  check('a save that sends no version is refused with 428', r.status === 428, r.status)
 }
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -122,7 +121,7 @@ section('Pictures: size, type, real signature and PIXEL dimensions')
   const gif = (w, h) => [0x47, 0x49, 0x46, 0x38, 0x39, 0x61, ...le16(w), ...le16(h), 0, 0, 0, 0x3b]
   const jpeg = (w, h) => [0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0, 0xff, 0xc0, 0, 11, 8, (h >> 8) & 255, h & 255, (w >> 8) & 255, w & 255, 1, 1, 0x11, 0, 0xff, 0xd9]
   const webpX = (w, h) => [0x52, 0x49, 0x46, 0x46, 22, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x58, 10, 0, 0, 0, 0, 0, 0, 0, ...le24(w - 1), ...le24(h - 1)]
-  const put = (img) => { const c = structuredClone(CATALOGUE); c.products[0].image = img; return owner.put('/api/admin/state', c) }
+  const put = (img) => { const c = structuredClone(CATALOGUE); c.products[0].image = img; return owner.putState(c) }
 
   let r = await put(dataUrl('image/png', png(640, 640))); check('a normal PNG (640×640) is accepted', r.status === 200, `${r.status} ${JSON.stringify(r.data)}`)
   r = await put(dataUrl('image/png', png(20000, 20000))); check('a tiny PNG that decodes to 20 000 × 20 000 pixels (a "pixel bomb") is refused', r.status === 400 || r.status === 413, r.status)
@@ -143,23 +142,24 @@ section('Pictures: size, type, real signature and PIXEL dimensions')
   r = await put('data:image/png;base64,' + 'A'.repeat(100) + '%%%'); check('a corrupt base64 string is refused', r.status === 400, r.status)
   r = await put('data:image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>').toString('base64')); check('SVG is refused', r.status === 400, r.status)
   r = await put(dataUrl('image/png', jpeg(10, 10))); check('a JPEG labelled as PNG is refused (label and contents must match)', r.status === 400, r.status)
-  await owner.put('/api/admin/state', CATALOGUE)
+  await owner.putState(CATALOGUE)
 
   // How the bytes are stored: binary in the database, not base64 text.
   await put(PNG)
   const row = sql("SELECT mime, size, typeof(bytes) AS kind, length(bytes) AS len FROM images ORDER BY created_at DESC LIMIT 1")[0]
   check('stored as binary (BLOB) inside the database — no files, no base64 text', row?.kind === 'blob' && row.len === row.size, JSON.stringify(row))
-  await owner.put('/api/admin/state', CATALOGUE)
+  await owner.putState(CATALOGUE)
 }
 
 // ───────────────────────────────────────────────────────────────────────────
 section('Hostile JSON and odd text')
 {
-  const put = (patch) => owner.put('/api/admin/state', { ...structuredClone(CATALOGUE), ...patch })
+  const put = (patch) => owner.putState({ ...structuredClone(CATALOGUE), ...patch })
   const deep = (n) => { let o = {}; const root = o; for (let i = 0; i < n; i++) { o.a = {}; o = o.a } return root }
-  let r = await owner.call('PUT', '/api/admin/state', '{"products":[],"categories":[],"settings":{"__proto__":{"polluted":true}}}', { json: true })
+  const curV = async () => (await owner.get('/api/admin/state')).data?.version ?? 1
+  let r = await owner.call('PUT', '/api/admin/state', `{"version":${await curV()},"products":[],"categories":[],"settings":{"__proto__":{"polluted":true}}}`, { json: true })
   check('a "__proto__" key in settings is refused (prototype pollution)', r.status === 400, r.status)
-  r = await owner.call('PUT', '/api/admin/state', '{"products":[],"categories":[],"settings":{"business":{"constructor":{"prototype":{"x":1}}}}}', { json: true })
+  r = await owner.call('PUT', '/api/admin/state', `{"version":${await curV()},"products":[],"categories":[],"settings":{"business":{"constructor":{"prototype":{"x":1}}}}}`, { json: true })
   check('"constructor" / "prototype" keys are refused too', r.status === 400, r.status)
   r = await put({ settings: deep(50) }); check('deeply nested settings are refused (400)', r.status === 400 || r.status === 413, r.status)
   r = await owner.call('PUT', '/api/admin/state', '['.repeat(100000) + ']'.repeat(100000), { json: true }); check('a 100 000-level nested body does not crash the server (4xx)', r.status >= 400 && r.status < 500, r.status)
@@ -172,7 +172,7 @@ section('Hostile JSON and odd text')
   r = await put({ products: [{ ...CATALOGUE.products[0], name: 'Hello\u0000World' }] }); check('a NUL byte in a name is refused', r.status === 400, r.status)
   r = await put({ products: [{ ...CATALOGUE.products[0], name: 'बिस्किट 🍪 Biscuit' }] }); check('Hindi / Marathi / emoji names are accepted', r.status === 200, r.status)
   r = await put({ products: [{ ...CATALOGUE.products[0], name: '<img src=x onerror=alert(1)>' }] }); check('markup in a name is accepted as plain text (it is escaped when shown — see the browser tests)', r.status === 200, r.status)
-  r = await owner.call('PUT', '/api/admin/state', JSON.stringify({ products: [], categories: [], brands: [], slides: [], ['__proto__']: { x: 1 } }), { json: true }); check('top-level "__proto__" is harmless', r.status === 200 || r.status === 400, r.status)
-  await owner.put('/api/admin/state', CATALOGUE)
+  r = await owner.call('PUT', '/api/admin/state', JSON.stringify({ version: await curV(), products: [], categories: [], brands: [], slides: [], ['__proto__']: { x: 1 } }), { json: true }); check('top-level "__proto__" is harmless', r.status === 200 || r.status === 400, r.status)
+  await owner.putState(CATALOGUE)
 }
 void EVIL; void SITE

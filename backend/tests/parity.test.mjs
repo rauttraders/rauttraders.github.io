@@ -62,7 +62,7 @@ section('E-mail address')
 
 section('Product form: website vs server')
 {
-  const save = (over) => { const c = structuredClone(CATALOGUE); c.products[0] = { ...c.products[0], ...over }; return admin.put('/api/admin/state', c) }
+  const save = (over) => { const c = structuredClone(CATALOGUE); c.products[0] = { ...c.products[0], ...over }; return admin.putState(c) }
   const textCases = [
     ['name', 'Product name', 200, true], ['company', 'Brand', 120, false], ['size', 'Pack size', 60, false], ['description', 'Description', 1000, false],
   ]
@@ -112,8 +112,8 @@ section('Generated ids stay inside the server\'s 80-character limit')
   for (const f of files) check(`${f}: the id generator cuts long names to 60 characters (the server refuses ids over 80)`, /\.slice\(0, 60\)/.test(fs.readFileSync(path.join(root, f), 'utf8')))
   const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60).replace(/-$/, '') || 'item'
   const longId = slug(`${'Brand '.repeat(30)}-${'Product '.repeat(40)}`) + '-12'
-  const r = await admin.put('/api/admin/state', { ...structuredClone(CATALOGUE), products: [{ ...CATALOGUE.products[0], id: longId }] })
+  const r = await admin.putState({ ...structuredClone(CATALOGUE), products: [{ ...CATALOGUE.products[0], id: longId }] })
   check('a product with a very long brand + name still saves (id length ' + longId.length + ')', r.status === 200 && longId.length <= 80, r.status)
   check('a name with no Latin letters (e.g. Hindi) still gets a valid id', /^[a-z0-9-]+$/.test(slug('बिस्किट')))
-  await admin.put('/api/admin/state', CATALOGUE)
+  await admin.putState(CATALOGUE)
 }

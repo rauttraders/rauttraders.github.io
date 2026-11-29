@@ -40,7 +40,7 @@ const withImages = structuredClone(CATALOGUE)
 withImages.products[0].image = PNG
 withImages.brands[0].logo = PNG
 withImages.slides[0].image = PNG
-r = await owner.put('/api/admin/state', withImages)
+r = await owner.putState(withImages)
 check('save catalogue', r.status === 200, JSON.stringify(r.data))
 const ref = r.data.products?.[0]?.image
 check('uploaded picture became /uploads/<sha256>', /^\/uploads\/[0-9a-f]{64}$/.test(ref), ref)
@@ -66,7 +66,7 @@ section('Orders (public, no login, no personal data)')
 r = await anon.post('/api/orders', { items: [{ id: 'p2', qty: 1 }] }); check('inactive product → 409', r.status === 409, r.status)
 r = await anon.post('/api/orders', { items: [{ id: 'nope', qty: 1 }] }); check('unknown product → 409', r.status === 409)
 r = await anon.post('/api/orders', { items: [{ id: 'p1', qty: 2, price: 1 }, { id: 'p3', qty: 3 }, { id: 'p1', qty: 1 }], customer: { name: 'Ramesh', phone: '9999999999' }, total: 1 })
-check('server prices the order itself: (2+1)×30 + 3×40 = 210, ignoring client price/total', r.status === 201 && r.data.total === 210 && /^RT-\d+$/.test(r.data.id), JSON.stringify(r.data))
+check('server prices the order itself and returns priced items: (2+1)×30 + 3×40 = 210', r.status === 201 && r.data.total === 210 && /^RT-\d+$/.test(r.data.id) && Array.isArray(r.data.items) && r.data.items.length === 2, JSON.stringify(r.data))
 const first = r.data.id
 r = await anon.post('/api/orders', { items: [{ id: 'p3', qty: 1 }] }); check('order numbers increase', Number(r.data.id.slice(3)) === Number(first.slice(3)) + 1, r.data.id)
 const orders = (await owner.get('/api/admin/orders')).data
@@ -99,7 +99,7 @@ check('restore works', r.status === 200, JSON.stringify(r.data))
 r = await owner.get('/api/admin/state'); check('restore replaced the catalogue', r.data.products.length === 1)
 r = await owner.get('/api/admin/orders'); check('restore kept every order', r.data.length === backup.orders.length, `${r.data.length} vs ${backup.orders.length}`)
 r = await owner.post('/api/admin/restore', { app: 'other' }); check('a foreign file is refused', r.status === 400)
-await owner.put('/api/admin/state', CATALOGUE)
+await owner.putState(CATALOGUE)
 
 section('Profile and sign-out')
 r = await owner.put('/api/admin/profile', { name: 'Owner', email: 'o@x.in', photo: PNG })
@@ -120,3 +120,87 @@ section('This Worker is the API only')
 r = await anon.get('/'); check('the root address answers with a small JSON status', r.status === 200 && r.data?.ok === true && /api/i.test(r.data?.message ?? ''), JSON.stringify(r.data))
 r = await anon.get('/admin/orders'); check('website routes are not served here (JSON 404) — the site lives on GitHub Pages', r.status === 404 && r.data?.error === 'Not found', r.status)
 r = await anon.get('/api/nope'); check('unknown API path → JSON 404', r.status === 404 && r.data?.error === 'Not found')
+
+// ── Sign back in for Phases 1–5 verification checks ─────────────────────────
+await owner.login(OWNER.user, OWNER.pass)
+
+section('Phase 1 guards: version 428 and shrink guard 409')
+{
+  const before = (await owner.get('/api/admin/state')).data
+  let res = await owner.put('/api/admin/state', { ...structuredClone(CATALOGUE), products: [] })
+  check('PUT without version is refused with 428 and leaves catalogue unchanged', res.status === 428 && (await owner.get('/api/admin/state')).data.products.length === before.products.length, res.status)
+
+  res = await owner.put('/api/admin/state', { ...structuredClone(CATALOGUE), version: 999999 })
+  check('PUT with stale version returns 409', res.status === 409, res.status)
+
+  const big = structuredClone(CATALOGUE)
+  big.products = Array.from({ length: 6 }, (_, i) => ({ ...CATALOGUE.products[0], id: `bp${i + 1}`, name: `Bulk ${i + 1}` }))
+  await owner.putState(big)
+  const vBig = (await owner.get('/api/admin/state')).data.version
+  res = await owner.put('/api/admin/state', { ...big, products: [big.products[0]], version: vBig })
+  check('shrink guard: >50% product drop without confirmShrink → 409', res.status === 409, res.status)
+  res = await owner.put('/api/admin/state', { ...big, products: [big.products[0]], version: vBig, confirmShrink: true })
+  check('shrink guard: confirmShrink: true allows explicit reset', res.status === 200, res.status)
+  await owner.putState(CATALOGUE)
+}
+
+section('Phase 2: diffed catalogue writes')
+{
+  const s0 = (await owner.get('/api/admin/state')).data
+  const noopRes = await owner.put('/api/admin/state', { ...s0, version: s0.version })
+  check('saving unchanged catalogue keeps version unchanged (zero writes)', noopRes.status === 200 && noopRes.data.version === s0.version, `${noopRes.data?.version} vs ${s0.version}`)
+
+  const edit1 = structuredClone(s0)
+  edit1.products[0].price = 35
+  const editRes = await owner.put('/api/admin/state', { ...edit1, version: s0.version })
+  check('editing 1 product bumps version cleanly', editRes.status === 200 && editRes.data.version === s0.version + 1)
+
+  const add1 = structuredClone(edit1)
+  add1.products.push({ ...CATALOGUE.products[0], id: 'p_added', name: 'Added Biscuit', price: 25 })
+  const addRes = await owner.put('/api/admin/state', { ...add1, version: editRes.data.version })
+  check('adding 1 product succeeds and preserves order', addRes.status === 200 && addRes.data.products.map((p) => p.id).join(',') === 'p1,p2,p3,p_added')
+
+  const del1 = structuredClone(add1)
+  del1.products = del1.products.filter((p) => p.id !== 'p_added')
+  const delRes = await owner.put('/api/admin/state', { ...del1, version: addRes.data.version })
+  const after = (await owner.get('/api/admin/state')).data
+  check('deleting 1 product round-trips cleanly', delRes.status === 200 && after.products.length === 3 && after.products[0].price === 35)
+  await owner.putState(CATALOGUE)
+}
+
+section('Phase 3: incremental orders/since poll')
+{
+  let res = await owner.get('/api/admin/orders/since?ts=not-a-date')
+  check('/orders/since rejects invalid ?ts= with 400', res.status === 400, res.status)
+  const future = new Date(Date.now() + 86_400_000).toISOString()
+  res = await owner.get(`/api/admin/orders/since?ts=${encodeURIComponent(future)}`)
+  check('/orders/since with future ts returns []', res.status === 200 && Array.isArray(res.data) && res.data.length === 0)
+
+  const placed = (await new Client().post('/api/orders', { items: [{ id: 'p1', qty: 1 }] })).data
+  res = await owner.get(`/api/admin/orders/since?ts=${encodeURIComponent(placed.createdAt)}`)
+  check('/orders/since returns order matching boundary timestamp', res.status === 200 && res.data.some((o) => o.id === placed.id))
+}
+
+section('Phase 4: admin manual order safety net')
+{
+  check('POST /api/admin/orders requires admin (401)', (await anon.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1 }] })).status === 401)
+  const res = await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 2 }], customer: { name: 'Manual Shop', phone: '9876543210' } })
+  check('admin manual order creates priced RT- order', res.status === 201 && /^RT-\d+$/.test(res.data.id) && res.data.total === 60 && res.data.customer?.name === 'Manual Shop', JSON.stringify(res.data))
+  const auditRows = (await owner.get('/api/admin/audit')).data
+  check('manual order records audit entry', auditRows.some((a) => a.action === 'order.manual' && a.detail === res.data.id))
+}
+
+section('Phase 5: backup preserves customer details + retention cleanup')
+{
+  const bk = (await owner.get('/api/admin/backup')).data
+  const withCust = bk.orders.find((o) => o.customer?.name === 'Manual Shop')
+  check('backup includes customer contact details', !!withCust)
+  const oldIso = '2020-01-01T00:00:00.000Z'
+  const restored = { ...bk, orders: [...bk.orders, { id: 'RT-1', createdAt: oldIso, items: [{ id: 'p1', name: 'Marie Gold', company: 'Britannia', categoryId: 'biscuits', size: '250 g', price: 30, qty: 1 }], customer: { name: 'Old Customer', phone: '9111111111' } }] }
+  let res = await owner.post('/api/admin/restore', restored)
+  check('restore succeeds with customer data', res.status === 200)
+  const listAfter = (await owner.get('/api/admin/orders')).data
+  check('restore kept customer fields on orders', listAfter.some((o) => o.customer?.name === 'Manual Shop') && listAfter.some((o) => o.id === 'RT-1' && o.customer?.name === 'Old Customer'))
+  res = await owner.del('/api/admin/orders/older-than?months=6')
+  check('older-than cleanup deletes old orders and keeps recent ones', res.status === 200 && res.data.deleted >= 1 && !(await owner.get('/api/admin/orders')).data.some((o) => o.id === 'RT-1'), JSON.stringify(res.data))
+}

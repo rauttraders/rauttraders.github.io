@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { CATALOGUE, check, Client, ctx, EVIL, freshIp, OWNER, ownerClient, PNG, section, SITE } from './helpers.mjs'
 
 const owner = await ownerClient()
-await owner.put('/api/admin/state', CATALOGUE)
+await owner.putState(CATALOGUE)
 const anon = () => new Client()
 
 /** Runs a SQL statement on the temporary test database (to age rows / read them back). */
@@ -66,16 +66,23 @@ section('Password-change lockout')
 }
 
 // ───────────────────────────────────────────────────────────────────────────
-section('Rate limiting')
+section('Rate limiting (Workers bindings, zero D1 writes)')
 {
   const a = new Client('198.51.100.60')
   const codes = []
-  for (let i = 0; i < 17; i++) codes.push((await a.post('/api/orders', { items: [{ id: 'p1', qty: 1 }] })).status)
-  check('one visitor can place 15 orders an hour, then 429', codes.slice(0, 15).every((s) => s === 201) && codes.slice(15).every((s) => s === 429), codes.join(','))
+  for (let i = 0; i < 8; i++) codes.push((await a.post('/api/orders', { items: [{ id: 'p1', qty: 1 }] })).status)
+  check('one visitor can place 5 orders/min via ORDER_LIMITER, then 429', codes.slice(0, 5).every((s) => s === 201) && codes.slice(5).every((s) => s === 429), codes.join(','))
   const r = await new Client('198.51.100.61').post('/api/orders', { items: [{ id: 'p1', qty: 1 }] })
   check('a different visitor is not affected', r.status === 201, r.status)
-  const rows = sql("SELECT key FROM order_limits WHERE key LIKE 'order:%' AND key != 'order:all'")
-  check('visitor addresses are stored only as hashes', rows.length > 0 && rows.every((x) => /^order:[0-9a-f]{24}$/.test(x.key)), JSON.stringify(rows.slice(0, 2)))
+  const limitRows = sql('SELECT COUNT(*) AS n FROM order_limits')[0]?.n ?? 0
+  check('POST /orders performs ZERO D1 rate-limit writes (uses Workers binding)', limitRows === 0, `${limitRows} rows`)
+
+  const cFlood = new Client('198.51.100.62')
+  const cCodes = []
+  for (let i = 0; i < 8; i++) cCodes.push((await cFlood.post('/api/contact', { name: 'R', phone: '9876543210', message: 'Hi' })).status)
+  check('one visitor can submit 5 contacts/min via CONTACT_LIMITER, then 429', cCodes.slice(0, 5).every((s) => s === 201) && cCodes.slice(5).every((s) => s === 429), cCodes.join(','))
+  const contactLimitRows = sql('SELECT COUNT(*) AS n FROM contact_limits')[0]?.n ?? 0
+  check('POST /contact performs ZERO D1 rate-limit writes', contactLimitRows === 0, `${contactLimitRows} rows`)
 
   const flooder = new Client('198.51.100.70')
   const burst = await Promise.all(Array.from({ length: 200 }, () => flooder.get('/api/health')))
@@ -87,18 +94,6 @@ section('Rate limiting')
   const loginFlood = new Client('198.51.100.72')
   const lf = await Promise.all(Array.from({ length: 30 }, (_, i) => loginFlood.login('someone' + i, 'x')))
   check('rapid-fire sign-in attempts are throttled (429) before any password work', lf.filter((x) => x.status === 429).length > 10, lf.map((x) => x.status).join(','))
-}
-
-{
-  // Whole-site cap on orders per hour (protects the database from a botnet of many addresses).
-  sql("UPDATE order_limits SET hits = 0")
-  const codes = []
-  for (let i = 0; i < 12; i++) codes.push((await new Client(freshIp()).post('/api/orders', { items: [{ id: 'p3', qty: 1 }] })).status)
-  check('normal traffic from many visitors is accepted', codes.every((s) => s === 201), codes.join(','))
-  sql("INSERT INTO order_limits (key, hits, window_start) VALUES ('order:all', 100000, " + Date.now() + ") ON CONFLICT(key) DO UPDATE SET hits = 100000, window_start = " + Date.now())
-  const r = await new Client(freshIp()).post('/api/orders', { items: [{ id: 'p3', qty: 1 }] })
-  check('when the whole-site hourly order cap is hit, new orders get 429 (database protected)', r.status === 429, r.status)
-  sql("DELETE FROM order_limits")
 }
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -141,7 +136,8 @@ section('Input validation — public order form')
 
 section('Input validation — admin catalogue')
 {
-  const put = (patch) => owner.put('/api/admin/state', { ...structuredClone(CATALOGUE), ...patch })
+  const curVersion = async () => (await owner.get('/api/admin/state')).data?.version ?? 1
+  const put = async (patch) => owner.put('/api/admin/state', { ...structuredClone(CATALOGUE), version: await curVersion(), ...patch })
   const prod = (over) => ({ ...CATALOGUE.products[0], ...over })
   let r
   r = await put({ products: [prod({ price: -5 })] }); check('negative price is refused', r.status === 400, `${r.status}`)
@@ -165,7 +161,7 @@ section('Input validation — admin catalogue')
   r = await owner.call('PUT', '/api/admin/state', '{"products": [', { json: true }); check('broken JSON → 400', r.status === 400, `${r.status}`)
   r = await owner.put('/api/admin/state', null); check('null body → 400', r.status === 400, `${r.status}`)
   r = await owner.call('PUT', '/api/admin/state', 'x'.repeat(30_000_000), { json: true }); check('a 30 MB body is refused (413)', r.status === 413, `${r.status}`)
-  await owner.put('/api/admin/state', CATALOGUE)
+  await owner.putState(CATALOGUE)
 }
 
 section('Input validation — sign-in and account')
@@ -295,7 +291,7 @@ section('Response headers and error hygiene')
 section('Audit trail')
 {
   const o = await ownerClient()
-  await o.put('/api/admin/state', CATALOGUE)
+  await o.putState(CATALOGUE)
   await o.del('/api/admin/orders/RT-999999')
   const r = await o.get('/api/admin/audit')
   const actions = (r.data ?? []).map((x) => x.action)
