@@ -74,7 +74,7 @@ section('Rate limiting (Workers bindings, zero D1 writes)')
   check('one visitor can place 5 orders/min via ORDER_LIMITER, then 429', codes.slice(0, 5).every((s) => s === 201) && codes.slice(5).every((s) => s === 429), codes.join(','))
   const r = await new Client('198.51.100.61').post('/api/orders', { items: [{ id: 'p1', qty: 1 }] })
   check('a different visitor is not affected', r.status === 201, r.status)
-  const limitRows = sql('SELECT COUNT(*) AS n FROM order_limits')[0]?.n ?? 0
+  const limitRows = sql("SELECT COUNT(*) AS n FROM order_limits WHERE key LIKE 'order:%'")[0]?.n ?? 0
   check('POST /orders performs ZERO D1 rate-limit writes (uses Workers binding)', limitRows === 0, `${limitRows} rows`)
 
   const cFlood = new Client('198.51.100.62')

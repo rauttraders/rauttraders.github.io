@@ -253,9 +253,9 @@ export default function OrderModal({ items, onClose, onOrderPlaced, onSent }: Or
 
     const waOpened = Boolean(tab && !tab.closed)
     if (tab && !tab.closed) tab.location.href = waUrl
-    else window.location.href = waUrl
 
-    // Clear the basket only if persisted on server OR written to pending queue + WhatsApp opened/navigated.
+    // Clear the basket only if persisted on server OR written to pending queue while confirmation/WhatsApp is ready.
+    // Never overwrite window.location.href when popup is blocked, otherwise the receipt & auto-retry modal is destroyed.
     if (saved || (pendingPersisted && (waOpened || Boolean(waUrl)))) {
       onOrderPlaced?.()
     }
