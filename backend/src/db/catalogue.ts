@@ -111,6 +111,7 @@ export async function writeCatalogue(db: D1Database, c: Catalogue, expectedVersi
                 json_extract(value,'$.description'), json_extract(value,'$.size'), json_extract(value,'$.price'), json_extract(value,'$.mrp'),
                 json_extract(value,'$.image'), json_extract(value,'$.isLogo'), json_extract(value,'$.active'), json_extract(value,'$.sort')
          FROM json_each(?1)
+         WHERE true
          ON CONFLICT(id) DO UPDATE SET name=excluded.name, company=excluded.company, category_id=excluded.category_id,
            description=excluded.description, size=excluded.size, price=excluded.price, mrp=excluded.mrp, image=excluded.image,
            is_logo=excluded.is_logo, active=excluded.active, sort=excluded.sort`,
@@ -136,6 +137,7 @@ export async function writeCatalogue(db: D1Database, c: Catalogue, expectedVersi
         `INSERT INTO categories (id, name, sort)
          SELECT json_extract(value,'$.id'), json_extract(value,'$.name'), json_extract(value,'$.sort')
          FROM json_each(?1)
+         WHERE true
          ON CONFLICT(id) DO UPDATE SET name=excluded.name, sort=excluded.sort`,
       ).bind(json(upsertCats, 'categories')),
     )
@@ -159,6 +161,7 @@ export async function writeCatalogue(db: D1Database, c: Catalogue, expectedVersi
         `INSERT INTO brands (id, name, logo, sort)
          SELECT json_extract(value,'$.id'), json_extract(value,'$.name'), json_extract(value,'$.logo'), json_extract(value,'$.sort')
          FROM json_each(?1)
+         WHERE true
          ON CONFLICT(id) DO UPDATE SET name=excluded.name, logo=excluded.logo, sort=excluded.sort`,
       ).bind(json(upsertBrands, 'brands')),
     )
@@ -182,6 +185,7 @@ export async function writeCatalogue(db: D1Database, c: Catalogue, expectedVersi
         `INSERT INTO slides (id, title, image, scale, sort)
          SELECT json_extract(value,'$.id'), json_extract(value,'$.title'), json_extract(value,'$.image'), json_extract(value,'$.scale'), json_extract(value,'$.sort')
          FROM json_each(?1)
+         WHERE true
          ON CONFLICT(id) DO UPDATE SET title=excluded.title, image=excluded.image, scale=excluded.scale, sort=excluded.sort`,
       ).bind(json(upsertSlides, 'slides')),
     )

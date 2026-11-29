@@ -25,7 +25,7 @@ const run = (args) => spawnSync('npx', ['wrangler', ...args], { cwd: root, encod
 let server
 let code = 1
 async function startServer(port, extra = []) {
-  const child = spawn('npx', ['wrangler', 'dev', '--port', String(port), '--ip', '127.0.0.1', '--persist-to', persist, '--var', ORIGINS, ...extra], { cwd: root, stdio: 'ignore', detached: true })
+  const child = spawn('npx', ['wrangler', 'dev', '--port', String(port), '--ip', '127.0.0.1', '--persist-to', persist, '--env-file', '.dev.vars.example', '--var', ORIGINS, ...extra], { cwd: root, stdio: 'ignore', detached: true })
   const proto = extra.includes('https') ? 'https' : 'http'
   const base = `${proto}://127.0.0.1:${port}`
   for (let i = 0; i < 80; i++) {
