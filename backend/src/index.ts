@@ -31,7 +31,16 @@ app.route('/uploads', uploadsRoutes)
 
 app.onError((err, c) => {
   if (err instanceof HttpError) return c.json({ error: err.message }, err.status as 400)
-  console.error(err)
+  // Phase-6: structured error log — visible in Cloudflare Workers logs.
+  const route = c.req.path
+  const method = c.req.method
+  const msg = (err as Error).message ?? String(err)
+  console.error(JSON.stringify({ route, method, error: msg, ts: new Date().toISOString() }))
+  // Distinguish D1 / quota exhausted errors (Workers throws these as plain Error with quota-related text).
+  const isQuota = /D1|quota|database|SQLITE|too many/i.test(msg)
+  if (isQuota) {
+    return c.json({ error: 'Service temporarily unavailable. Please try again in a few minutes.' }, 503)
+  }
   return c.json({ error: 'Server error' }, 500)
 })
 

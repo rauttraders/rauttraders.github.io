@@ -54,8 +54,12 @@ export async function api<T>(path: string, opts: { method?: string; body?: unkno
   } catch {
     throw new ApiError(0, "Can't reach the server. Check your connection and try again.")
   }
-  const data = (await res.json().catch(() => ({}))) as { error?: string } & T
-  if (res.status === 502 || res.status === 503 || res.status === 504) {
+  const contentType = res.headers.get('content-type') ?? ''
+  // Phase-6: guard against Cloudflare error pages (HTML, no CORS) or empty bodies — always try to parse JSON but never crash.
+  const data = contentType.includes('application/json')
+    ? ((await res.json().catch(() => ({}))) as { error?: string } & T)
+    : ({} as { error?: string } & T)
+  if (res.status === 502 || res.status === 503 || res.status === 504 || res.status >= 520) {
     throw new ApiError(res.status, data.error ?? "The shop's server isn't reachable right now. Please try again in a moment.")
   }
   if (res.status === 401 && token && !path.startsWith('/admin/login')) setToken('') // expired or revoked: forget it
