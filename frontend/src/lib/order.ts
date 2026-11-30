@@ -1,6 +1,6 @@
 import type { BasketItem } from '../components/Navbar/BasketMenu'
 import type { OrderCustomerInfo, WhatsAppSettings } from '../store/types'
-import { formatINR } from './format'
+import { calcBillTotals, formatINR, formatINRExact, formatRoundOff, toPaise } from './format'
 
 export interface OrderCustomer {
   name: string
@@ -20,7 +20,7 @@ export function validateOrderCustomer(c: OrderCustomer, needShop = true): OrderE
   return e
 }
 
-export const basketTotal = (items: BasketItem[]) => items.reduce((s, i) => s + i.price * i.qty, 0)
+export const basketTotal = (items: BasketItem[]) => calcBillTotals(items).total
 
 export interface MessageBusiness {
   name: string
@@ -57,9 +57,10 @@ function buildMessage(
   customer?: OrderCustomerInfo,
 ): string {
   const units = items.reduce((n, i) => n + i.qty, 0)
-  const total = basketTotal(items)
-  const mrpTotal = items.reduce((n, i) => n + i.qty * (i.mrp ?? i.price), 0)
-  const savings = mrpTotal - total
+  const { subtotalPaise, subtotal, roundOffPaise, total } = calcBillTotals(items)
+  const mrpPaise = items.reduce((n, i) => n + toPaise(i.mrp ?? i.price) * i.qty, 0)
+  const mrpTotal = mrpPaise / 100
+  const savings = Math.max(0, mrpPaise - subtotalPaise) / 100
   const date = when.toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })
   const compact = opt.compact || wa.itemStyle === 'compact'
   const divider = DIVIDERS[wa.divider]
@@ -100,7 +101,8 @@ function buildMessage(
     wa.showCounts ? `*Items (${items.length}): ${units} ${units === 1 ? 'unit' : 'units'}*` : '*Items*',
     ...lines,
     ...sep,
-    ...(wa.showDiscount && savings > 0 ? [`Subtotal: ${formatINR(mrpTotal)}`, `Discount: − ${formatINR(savings)}`] : wa.showDiscount ? [`Subtotal: ${formatINR(total)}`] : []),
+    ...(wa.showDiscount && savings > 0 ? [`Subtotal: ${formatINRExact(mrpTotal)}`, `Discount: − ${formatINRExact(savings)}`] : wa.showDiscount ? [`Subtotal: ${formatINRExact(subtotal)}`] : roundOffPaise !== 0 ? [`Subtotal: ${formatINRExact(subtotal)}`] : []),
+    ...(roundOffPaise !== 0 ? [`Round off: ${formatRoundOff(roundOffPaise)}`] : []),
     `*${wa.totalLabel.trim() || 'TOTAL'}: ${formatINR(total)}*`,
     ...(wa.note.trim() || wa.closing.trim() ? [...sep, ...block(wa.note.trim(), wa.closing.trim())] : []),
   ]

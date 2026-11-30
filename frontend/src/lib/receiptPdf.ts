@@ -1,7 +1,7 @@
 import logoUrl from '../assets/logo.png'
 import type { ReceiptOrder } from '../components/Order/OrderReceipt'
 import { TRANSLATIONS, type Lang } from '../i18n/translations'
-import { formatINR } from './format'
+import { calcBillTotals, formatINR, formatINRExact, formatRoundOff, toPaise } from './format'
 
 interface PdfBusiness {
   businessName?: string
@@ -344,7 +344,7 @@ export async function generateReceiptPdfFile(order: ReceiptOrder, biz: PdfBusine
   mctx.font = `500 14px ${font}`
   const waNoteLines = wrapText(mctx, tr.receiptWaNote, leftSummaryW)
   const leftSummaryH = 26 + 22 + waNoteLines.length * 19 + 20
-  const rightSummaryH = 34 + 38 + 70
+  const rightSummaryH = 34 + 34 + 38 + 68
   const summaryH = Math.max(leftSummaryH, rightSummaryH)
 
   const footerH = 44
@@ -499,15 +499,15 @@ export async function generateReceiptPdfFile(order: ReceiptOrder, biz: PdfBusine
     ctx.fillStyle = TEXT_PRIMARY
     ctx.font = `500 15px ${font}`
     ctx.textAlign = 'right'
-    ctx.fillText(formatINR(row.item.price), colX[4] + colW[4] - 10, baseLineY)
+    ctx.fillText(formatINRExact(row.item.price), colX[4] + colW[4] - 10, baseLineY)
 
     ctx.font = `600 15px ${font}`
-    ctx.fillText(formatINR(row.item.price * row.item.qty), colX[5] + colW[5] - 10, baseLineY)
+    ctx.fillText(formatINRExact((toPaise(row.item.price) * row.item.qty) / 100), colX[5] + colW[5] - 10, baseLineY)
     ctx.textAlign = 'left'
   })
 
   // E. Items Total Row
-  const subtotal = order.items.reduce((s, i) => s + i.price * i.qty, 0)
+  const { subtotal, roundOffPaise, total: payableTotal } = calcBillTotals(order.items)
   const totalUnits = order.items.reduce((s, i) => s + i.qty, 0)
 
   ctx.fillStyle = SUBTLE_BG
@@ -520,7 +520,7 @@ export async function generateReceiptPdfFile(order: ReceiptOrder, biz: PdfBusine
   ctx.fillText(tr.total, colX[1] + 10, totalRowY + 23)
   ctx.textAlign = 'right'
   ctx.fillText(String(totalUnits), colX[2] + colW[2] - 10, totalRowY + 23)
-  ctx.fillText(formatINR(subtotal), colX[5] + colW[5] - 10, totalRowY + 23)
+  ctx.fillText(formatINRExact(subtotal), colX[5] + colW[5] - 10, totalRowY + 23)
   ctx.textAlign = 'left'
 
   // F. Billing Summary
@@ -545,8 +545,9 @@ export async function generateReceiptPdfFile(order: ReceiptOrder, biz: PdfBusine
   // Right summary rows
   const row1Y = summaryTop
   const row2Y = summaryTop + 34
+  const row3Y = row2Y + 34
   const totalHRow = 38
-  const row3Y = row2Y + totalHRow
+  const row4Y = row3Y + totalHRow
 
   ctx.fillStyle = TEXT_SECONDARY
   ctx.font = `500 15px ${font}`
@@ -554,20 +555,30 @@ export async function generateReceiptPdfFile(order: ReceiptOrder, biz: PdfBusine
   ctx.fillStyle = TEXT_PRIMARY
   ctx.font = `600 15px ${font}`
   ctx.textAlign = 'right'
-  ctx.fillText(formatINR(subtotal), frameX + frameW - 14, row1Y + 22)
+  ctx.fillText(formatINRExact(subtotal), frameX + frameW - 14, row1Y + 22)
   ctx.textAlign = 'left'
   drawHLine(ctx, summarySplitX, frameX + frameW, row2Y, LIGHT_DIVIDER)
 
+  ctx.fillStyle = TEXT_SECONDARY
+  ctx.font = `500 15px ${font}`
+  ctx.fillText(tr.roundOff, summarySplitX + 14, row2Y + 22)
+  ctx.fillStyle = TEXT_PRIMARY
+  ctx.font = `600 15px ${font}`
+  ctx.textAlign = 'right'
+  ctx.fillText(formatRoundOff(roundOffPaise), frameX + frameW - 14, row2Y + 22)
+  ctx.textAlign = 'left'
+  drawHLine(ctx, summarySplitX, frameX + frameW, row3Y, LIGHT_DIVIDER)
+
   ctx.fillStyle = HEADER_BG
-  ctx.fillRect(summarySplitX + 1, row2Y + 1, rightSumW - 2, totalHRow - 1)
+  ctx.fillRect(summarySplitX + 1, row3Y + 1, rightSumW - 2, totalHRow - 1)
   ctx.fillStyle = TEXT_PRIMARY
   ctx.font = `700 17px ${font}`
-  ctx.fillText(tr.total, summarySplitX + 14, row2Y + Math.round(totalHRow / 2) + 6)
+  ctx.fillText(tr.total, summarySplitX + 14, row3Y + Math.round(totalHRow / 2) + 6)
   ctx.font = `800 19px ${font}`
   ctx.textAlign = 'right'
-  ctx.fillText(formatINR(order.total), frameX + frameW - 14, row2Y + Math.round(totalHRow / 2) + 6)
+  ctx.fillText(formatINR(payableTotal), frameX + frameW - 14, row3Y + Math.round(totalHRow / 2) + 6)
   ctx.textAlign = 'left'
-  drawHLine(ctx, summarySplitX, frameX + frameW, row3Y, BORDER)
+  drawHLine(ctx, summarySplitX, frameX + frameW, row4Y, BORDER)
 
   // Authorized Signatory block (clean blank space for physical signature on printed/xerox copy)
   const signCenterX = summarySplitX + Math.round(rightSumW / 2)

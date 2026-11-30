@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { useStore } from '../../store/StoreContext'
 import { useLanguage } from '../../hooks/useLanguage'
 import { useRecentOrders } from '../../hooks/useRecentOrders'
-import { formatINR } from '../../lib/format'
+import { calcBillTotals, formatINR, formatINRExact, formatRoundOff, toPaise } from '../../lib/format'
 import QtyInput from '../ui/QtyInput'
 import ReceiptDialog from '../Order/ReceiptDialog'
 import type { ReceiptOrder } from '../Order/OrderReceipt'
@@ -29,9 +29,10 @@ export default function BasketPage({ items, onClose, onQty, onRemove, onBrowse, 
   const [receiptOrder, setReceiptOrder] = useState<ReceiptOrder | null>(null)
   const logoOf = new Map(brands.map((b) => [b.name, b.logo]))
   const count = items.reduce((s, i) => s + i.qty, 0)
-  const total = items.reduce((s, i) => s + i.price * i.qty, 0)
-  const mrpTotal = items.reduce((s, i) => s + i.qty * (i.mrp ?? i.price), 0)
-  const savings = mrpTotal - total
+  const { subtotalPaise, subtotal, roundOffPaise, total } = calcBillTotals(items)
+  const mrpPaise = items.reduce((s, i) => s + toPaise(i.mrp ?? i.price) * i.qty, 0)
+  const mrpTotal = mrpPaise / 100
+  const savings = Math.max(0, mrpPaise - subtotalPaise) / 100
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
@@ -168,8 +169,9 @@ export default function BasketPage({ items, onClose, onQty, onRemove, onBrowse, 
             <dl className="m-0 mt-4 flex flex-col gap-3 text-[14px] max-md:mt-3 max-md:gap-2 max-md:text-[13px]">
               <div className="flex justify-between"><dt className="text-muted">{t('statProducts')}</dt><dd className="m-0 font-semibold text-ink">{items.length}</dd></div>
               <div className="flex justify-between"><dt className="text-muted">{t('units')}</dt><dd className="m-0 font-semibold text-ink">{count}</dd></div>
-              <div className="flex justify-between"><dt className="text-muted">{savings > 0 ? t('subtotal') : t('itemsTotal')}</dt><dd className="m-0 font-semibold text-ink">{formatINR(mrpTotal)}</dd></div>
-              {savings > 0 && <div className="flex justify-between"><dt className="text-muted">{t('discount')}</dt><dd className="m-0 font-semibold text-[#2e9e55]">− {formatINR(savings)}</dd></div>}
+              <div className="flex justify-between"><dt className="text-muted">{savings > 0 ? t('subtotal') : t('itemsTotal')}</dt><dd className="m-0 font-semibold text-ink">{formatINRExact(savings > 0 ? mrpTotal : subtotal)}</dd></div>
+              {savings > 0 && <div className="flex justify-between"><dt className="text-muted">{t('discount')}</dt><dd className="m-0 font-semibold text-[#2e9e55]">− {formatINRExact(savings)}</dd></div>}
+              {roundOffPaise !== 0 && <div className="flex justify-between"><dt className="text-muted">{t('roundOff')}</dt><dd className="m-0 font-semibold text-ink">{formatRoundOff(roundOffPaise)}</dd></div>}
               <div className="flex justify-between"><dt className="text-muted">{t('delivery')}</dt><dd className="m-0 font-semibold text-ink">{t('confirmedOnWa')}</dd></div>
             </dl>
             <div className="mt-4 flex items-baseline justify-between border-t border-dashed border-[#d8d8df] pt-4 dark:border-[#55565d] max-md:mt-3 max-md:pt-3">

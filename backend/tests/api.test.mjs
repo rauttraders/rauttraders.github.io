@@ -204,3 +204,25 @@ section('Phase 5: backup preserves customer details + retention cleanup')
   res = await owner.del('/api/admin/orders/older-than?months=6')
   check('older-than cleanup deletes old orders and keeps recent ones', res.status === 200 && res.data.deleted >= 1 && !(await owner.get('/api/admin/orders')).data.some((o) => o.id === 'RT-1'), JSON.stringify(res.data))
 }
+
+section('Grand total HALF_UP rounding on decimal prices')
+{
+  const decCat = structuredClone(CATALOGUE)
+  decCat.products = [
+    ...CATALOGUE.products,
+    { id: 'd410', name: 'Dec 4.10', company: 'Brand', categoryId: 'biscuits', description: '', size: '', price: 4.1, image: '', active: true },
+    { id: 'd450', name: 'Dec 4.50', company: 'Brand', categoryId: 'biscuits', description: '', size: '', price: 4.5, image: '', active: true },
+    { id: 'd449', name: 'Dec 4.49', company: 'Brand', categoryId: 'biscuits', description: '', size: '', price: 4.49, image: '', active: true },
+    { id: 'd499', name: 'Dec 4.99', company: 'Brand', categoryId: 'biscuits', description: '', size: '', price: 4.99, image: '', active: true },
+    { id: 'd100', name: 'Dec 100.00', company: 'Brand', categoryId: 'biscuits', description: '', size: '', price: 100, image: '', active: true },
+    { id: 'd2272', name: 'Dec 22.72', company: 'Brand', categoryId: 'biscuits', description: '', size: '', price: 22.72, image: '', active: true },
+  ]
+  const saved = await owner.putState(decCat)
+  check('decimal-priced catalogue saves cleanly', saved.status === 200, saved.status)
+  for (const [id, qty, want] of [['d410', 1, 4], ['d450', 1, 5], ['d449', 1, 4], ['d499', 1, 5], ['d100', 1, 100], ['d2272', 3, 68]]) {
+    const res = await new Client().post('/api/orders', { items: [{ id, qty }] })
+    check(`order ${id} × ${qty} rounds grand total to ${want}`, res.status === 201 && res.data.total === want, JSON.stringify(res.data))
+    if (res.data?.id) await owner.del(`/api/admin/orders/${res.data.id}`)
+  }
+  await owner.putState(CATALOGUE)
+}

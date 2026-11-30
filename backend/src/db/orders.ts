@@ -85,7 +85,9 @@ export async function placeOrder(
     if (!p) throw new HttpError(409, 'A product in your order is no longer available. Please refresh and try again.')
     return { orderId: '', productId: p.id, name: p.name, company: p.company, categoryId: p.category_id, size: p.size, price: p.price, qty: l.qty }
   })
-  const total = items.reduce((s, i) => s + i.price * i.qty, 0)
+  // Compute exact subtotal in integer paise (immune to binary float drift) and round only the grand total HALF_UP (>= 0.50 -> next rupee).
+  const subtotalPaise = items.reduce((s, i) => s + Math.round((i.price + Number.EPSILON) * 100) * i.qty, 0)
+  const total = Math.floor(subtotalPaise / 100) + (subtotalPaise % 100 >= 50 ? 1 : 0)
   const dtoItems: OrderItemDTO[] = items.map((i) => ({
     id: i.productId,
     name: i.name,

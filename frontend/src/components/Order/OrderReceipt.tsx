@@ -7,7 +7,7 @@
  */
 
 import { Fragment } from 'react'
-import { formatINR } from '../../lib/format'
+import { calcBillTotals, formatINR, formatINRExact, formatRoundOff, toPaise } from '../../lib/format'
 import { DEFAULT_RECEIPT_PHONE } from '../../lib/receiptPdf'
 import type { OrderCustomerInfo, OrderItem } from '../../store/types'
 import { useLanguage } from '../../hooks/useLanguage'
@@ -71,7 +71,7 @@ function InfoRows({ rows }: { rows: InfoRowItem[] }) {
 export default function OrderReceipt({ order, businessName = 'Raut Traders', businessPhone, businessAddress }: Props) {
   const { t } = useLanguage()
   const displayPhone = businessPhone?.trim() || DEFAULT_RECEIPT_PHONE
-  const subtotal = order.items.reduce((s, i) => s + i.price * i.qty, 0)
+  const { subtotal, roundOffPaise, total: payableTotal } = calcBillTotals(order.items)
   const totalUnits = order.items.reduce((s, i) => s + i.qty, 0)
   const isPending = order.status === 'pending'
 
@@ -187,10 +187,10 @@ export default function OrderReceipt({ order, businessName = 'Raut Traders', bus
                     {item.size && item.size !== '0' ? item.size : '-'}
                   </td>
                   <td className="border-b border-r border-[#777777] px-2 py-1.5 text-right align-top tabular-nums whitespace-nowrap text-[#222222]">
-                    {formatINR(item.price)}
+                    {formatINRExact(item.price)}
                   </td>
                   <td className="border-b border-[#777777] px-2 py-1.5 text-right align-top tabular-nums whitespace-nowrap font-medium text-[#222222]">
-                    {formatINR(item.price * item.qty)}
+                    {formatINRExact((toPaise(item.price) * item.qty) / 100)}
                   </td>
                 </tr>
               ))}
@@ -202,7 +202,7 @@ export default function OrderReceipt({ order, businessName = 'Raut Traders', bus
                 <td className="border-b border-r border-[#777777] px-2 py-1.5" />
                 <td className="border-b border-r border-[#777777] px-2 py-1.5" />
                 <td className="border-b border-[#777777] px-2 py-1.5 text-right tabular-nums whitespace-nowrap">
-                  {formatINR(subtotal)}
+                  {formatINRExact(subtotal)}
                 </td>
               </tr>
             </tbody>
@@ -220,11 +220,15 @@ export default function OrderReceipt({ order, businessName = 'Raut Traders', bus
           <div className="flex flex-col text-[12px]">
             <div className="flex items-center justify-between gap-2 border-b border-[#d4d4d4] px-3 py-1.5">
               <span className="text-[#555555]">{t('subTotalLabel')}</span>
-              <span className="font-medium tabular-nums text-[#222222]">{formatINR(subtotal)}</span>
+              <span className="font-medium tabular-nums text-[#222222]">{formatINRExact(subtotal)}</span>
+            </div>
+            <div className="flex items-center justify-between gap-2 border-b border-[#d4d4d4] px-3 py-1.5">
+              <span className="text-[#555555]">{t('roundOff')}</span>
+              <span className="font-medium tabular-nums text-[#222222]">{formatRoundOff(roundOffPaise)}</span>
             </div>
             <div className="flex items-center justify-between gap-2 border-b border-[#777777] bg-[#F2F2F2] px-3 py-2 font-bold text-[#222222]">
               <span className="text-[13px]">{t('total')}</span>
-              <span className="text-[14px] tabular-nums">{formatINR(order.total)}</span>
+              <span className="text-[14px] tabular-nums">{formatINR(payableTotal)}</span>
             </div>
             <div className="flex flex-1 flex-col items-center justify-end px-3 pb-2 pt-9 text-center">
               <span className="block w-40 border-t border-dashed border-[#555555]" aria-hidden />
