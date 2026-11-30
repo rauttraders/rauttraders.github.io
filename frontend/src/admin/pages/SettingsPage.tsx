@@ -50,8 +50,9 @@ export default function SettingsPage() {
     const errs: string[] = []
     const b = d.business
     if (!b.name.trim()) errs.push('Business name is required.')
-    // WhatsApp and map location are optional — warn only if partially filled
+    // WhatsApp, receipt mobile, and map location are optional — warn only if partially filled
     if (b.whatsappNumber.trim() && b.whatsappNumber.replace(/\D/g, '').length < 10) errs.push('WhatsApp number must include the country code (e.g. 919876543210).')
+    if (b.receiptPhone?.trim() && b.receiptPhone.replace(/\D/g, '').length < 12) errs.push('Receipt mobile number must be 10 digits.')
     const hasLat = Number.isFinite(b.lat) && Math.abs(b.lat) <= 90
     const hasLng = Number.isFinite(b.lng) && Math.abs(b.lng) <= 180
     if ((hasLat && !hasLng) || (!hasLat && hasLng)) errs.push('Enter both latitude and longitude, or leave both empty.')
@@ -115,14 +116,10 @@ export default function SettingsPage() {
           <TextArea wrapClass="col-span-2 max-sm:col-span-1" label={ta('taglineLabel')} rows={2} value={d.business.tagline} onChange={(e) => up('business', { tagline: e.target.value })} />
           <TextArea wrapClass="col-span-2 max-sm:col-span-1" label={ta('addressLabel')} rows={2} value={d.business.address} onChange={(e) => up('business', { address: e.target.value })} />
           <IndiaPhoneInput label={ta('phoneLabel')} value={d.business.phone} onValueChange={(v) => up('business', { phone: v })} />
-          <TextInput
+          <IndiaPhoneInput
             label={ta('receiptPhoneLabel')}
-            type="tel"
-            inputMode="tel"
-            maxLength={40}
-            placeholder="8485020576"
             value={d.business.receiptPhone ?? ''}
-            onChange={(e) => up('business', { receiptPhone: e.target.value })}
+            onValueChange={(v) => up('business', { receiptPhone: v })}
             hint={ta('receiptPhoneHint')}
           />
           <TextInput label={ta('emailLabel')} type="email" value={d.business.email} onChange={(e) => up('business', { email: e.target.value })} />

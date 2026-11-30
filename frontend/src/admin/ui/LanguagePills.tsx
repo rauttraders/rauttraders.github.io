@@ -1,32 +1,35 @@
-import { Languages } from 'lucide-react'
+import { ChevronDown, Languages } from 'lucide-react'
 import { useAdminI18n } from '../../i18n/adminTranslations'
 
-/** Shared 3-language selector pills (English / हिन्दी / मराठी) for the admin UI. */
-export default function LanguagePills({ compact = false }: { compact?: boolean }) {
+/** Shared 3-language dropdown selector (English / हिन्दी / मराठी) for the admin UI, defaulting to English. */
+export default function LanguagePills({ compact = false, fullWidth = false }: { compact?: boolean; fullWidth?: boolean }) {
   const { language, setLanguage, languages, ta } = useAdminI18n()
   return (
-    <div role="group" aria-label={ta('language')} className="flex items-center gap-1">
-      {!compact && <Languages size={14} aria-hidden className="mr-1 shrink-0 text-brand" />}
-      {languages.map((l) => {
-        const active = language === l.code
-        return (
-          <button
-            key={l.code}
-            type="button"
-            aria-pressed={active}
-            onClick={() => setLanguage(l.code)}
-            className={`cursor-pointer whitespace-nowrap rounded-full border font-semibold transition-colors ${
-              compact ? 'h-7 px-2.5 text-[11.5px]' : 'h-7 flex-1 px-2 text-[12px]'
-            } ${
-              active
-                ? 'border-brand bg-brand text-white'
-                : 'border-[#e3e3e8] bg-transparent text-ink hover:border-brand/60 hover:text-brand dark:border-[#55565d]'
-            }`}
-          >
+    <div className={`relative inline-flex items-center ${fullWidth ? 'w-full' : ''}`}>
+      <Languages
+        size={compact ? 13 : 15}
+        aria-hidden
+        className="pointer-events-none absolute left-3 text-brand"
+      />
+      <select
+        aria-label={ta('language')}
+        value={language || 'en'}
+        onChange={(e) => setLanguage(e.target.value)}
+        className={`w-full cursor-pointer appearance-none rounded-xl border border-line bg-white text-ink outline-none transition-colors hover:border-brand/60 focus:border-brand dark:border-[#55565d] dark:bg-[#2b2c30] ${
+          compact ? 'h-8 pl-8 pr-8 text-[12px] font-semibold' : 'h-[44px] pl-9 pr-9 text-sm font-medium max-md:h-[38px] max-md:text-[13px]'
+        }`}
+      >
+        {languages.map((l) => (
+          <option key={l.code} value={l.code}>
             {l.label}
-          </button>
-        )
-      })}
+          </option>
+        ))}
+      </select>
+      <ChevronDown
+        size={compact ? 14 : 16}
+        aria-hidden
+        className="pointer-events-none absolute right-2.5 text-muted"
+      />
     </div>
   )
 }

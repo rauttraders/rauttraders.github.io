@@ -213,9 +213,7 @@ function PreferencesCard() {
       <div className="grid grid-cols-2 gap-5 max-sm:grid-cols-1">
         <div className="flex flex-col gap-1.5">
           <span className="flex items-center gap-1.5 text-xs font-semibold text-muted"><Languages size={13} aria-hidden className="text-brand" /> {ta('language')}</span>
-          <div className="flex h-[44px] items-center rounded-xl border border-line px-3">
-            <LanguagePills compact />
-          </div>
+          <LanguagePills fullWidth />
           <span className="text-[11.5px] text-muted">{ta('languagePrefHint')}</span>
         </div>
         <div className="flex flex-col gap-1.5">

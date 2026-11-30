@@ -1,5 +1,6 @@
 import { Check, ChevronDown, Copy, Download, Eye, IndianRupee, MessageCircle, Package, Plus, ReceiptText, RefreshCw, RotateCcw, Search, ShoppingBag, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import CombinedReceiptsPreviewDialog from '../../components/Order/CombinedReceiptsPreviewDialog'
 import { useConfirm } from '../../components/ui/ConfirmDialog'
 import { useToast } from '../../components/ui/Toast'
@@ -214,6 +215,7 @@ function OrderRow({
 }
 
 export default function OrdersPage() {
+  const navigate = useNavigate()
   const { orders, products, settings, refreshOrders, refreshAllOrders, createManualOrder, exportJson, deleteOrdersOlderThan } = useStore()
   const { ta, language } = useAdminI18n()
   const confirm = useConfirm()
@@ -359,6 +361,29 @@ export default function OrdersPage() {
     businessAddress: settings.business.address,
   }
 
+  const ensureReceiptPhone = async (): Promise<boolean> => {
+    if (receiptDisplayPhone(settings.business)) return true
+    const go = await confirm({
+      tone: 'warning',
+      title: ta('receiptPhoneMissingTitle'),
+      message: ta('receiptPhoneMissingMsg'),
+      details: [
+        { label: ta('stepLabel', { n: 1 }), value: ta('receiptPhoneStep1') },
+        { label: ta('stepLabel', { n: 2 }), value: ta('receiptPhoneStep2') },
+        { label: ta('stepLabel', { n: 3 }), value: ta('receiptPhoneStep3') },
+      ],
+      confirmLabel: ta('goToSettingsBtn'),
+      cancelLabel: ta('cancel'),
+    })
+    if (go) navigate('/admin/settings')
+    return false
+  }
+
+  const openSingleReceipt = async (o: Order) => {
+    if (!(await ensureReceiptPhone())) return
+    setReceiptOrder(o)
+  }
+
   const shareCombinedFileOnWhatsApp = async (file: File) => {
     const summary = `Receipts: ${selectedOrders.map((o) => o.id).join(', ')}`
     if (typeof navigator.share === 'function' && navigator.canShare?.({ files: [file] })) {
@@ -376,6 +401,7 @@ export default function OrdersPage() {
 
   const handlePreviewCombinedPdf = async () => {
     if (!selectedOrders.length || pdfBusy) return
+    if (!(await ensureReceiptPhone())) return
     setPdfBusy('preview')
     try {
       const preview = await generateCombinedReceiptsPreview(selectedOrders, pdfBiz, language)
@@ -389,6 +415,7 @@ export default function OrdersPage() {
 
   const handleDownloadCombinedPdf = async () => {
     if (!selectedOrders.length || pdfBusy) return
+    if (!(await ensureReceiptPhone())) return
     setPdfBusy('download')
     try {
       const file = await generateCombinedReceiptsPdfFile(selectedOrders, pdfBiz, language)
@@ -403,6 +430,7 @@ export default function OrdersPage() {
 
   const handleShareCombinedWhatsApp = async () => {
     if (!selectedOrders.length || pdfBusy) return
+    if (!(await ensureReceiptPhone())) return
     setPdfBusy('wa')
     try {
       const file = await generateCombinedReceiptsPdfFile(selectedOrders, pdfBiz, language)
@@ -562,7 +590,7 @@ export default function OrdersPage() {
                   selected={selectedIds.has(o.id)}
                   onToggle={() => setOpenId(openId === o.id ? null : o.id)}
                   onSelectToggle={() => toggleSelect(o.id)}
-                  onReceipt={() => setReceiptOrder(o)}
+                  onReceipt={() => void openSingleReceipt(o)}
                 />
               ))}
             </ul>

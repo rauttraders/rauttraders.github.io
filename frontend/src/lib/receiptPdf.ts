@@ -219,9 +219,14 @@ function buildMultiPageA4Pdf(pages: PageImage[]): Uint8Array {
   return pdf
 }
 
-/** Resolves the receipt header contact number from DB Site Settings (prefers dedicated receiptPhone, falls back to shop phone). */
-export const receiptDisplayPhone = (b: { receiptPhone?: string; phone?: string }): string =>
-  b.receiptPhone?.trim() || b.phone?.trim() || ''
+/** Returns only the receipt mobile number saved in DB Site Settings (no hardcoded or fallback phone). */
+export function receiptDisplayPhone(b: { receiptPhone?: string }): string {
+  const raw = b.receiptPhone?.trim() || ''
+  if (!raw) return ''
+  const digits = raw.replace(/\D/g, '')
+  if (digits.length === 12 && digits.startsWith('91')) return digits.slice(2)
+  return raw
+}
 
 /** Triggers a browser download for a generated PDF File. */
 export function downloadPdfFile(file: File): void {

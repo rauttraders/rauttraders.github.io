@@ -261,7 +261,7 @@ export default function AdminLayout() {
                     <p className="m-0 mb-2 flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.1em] text-muted">
                       <Languages size={13} aria-hidden className="text-brand" /> {ta('language')}
                     </p>
-                    <LanguagePills compact />
+                    <LanguagePills compact fullWidth />
                   </div>
                   <div className="px-4 py-3">
                     <div className="flex items-center gap-2.5">
