@@ -1,5 +1,6 @@
 import { Clock, Mail, MapPin, MessageCircle, Phone } from 'lucide-react'
 import { Link } from 'react-router-dom'
+import { formatIndiaPhone, telHref } from '../../lib/format'
 import { whatsappUrl } from '../../lib/links'
 import { useStore } from '../../store/StoreContext'
 import { useLanguage } from '../../hooks/useLanguage'
@@ -38,7 +39,7 @@ export default function Footer() {
   // Only render contact rows that have been filled in by the admin
   const contactRows = [
     company.address && { Icon: MapPin, content: <span>{company.address}</span> },
-    company.phone && { Icon: Phone, content: <a href={`tel:${company.phone.replace(/\s/g, '')}`} className={linkCls}>{company.phone}</a> },
+    company.phone && { Icon: Phone, content: <a href={telHref(company.phone)} className={linkCls}>{formatIndiaPhone(company.phone)}</a> },
     company.email && { Icon: Mail, content: <a href={`mailto:${company.email}`} className={`${linkCls} break-all`}>{company.email}</a> },
     company.hours && { Icon: Clock, content: <span>{company.hours}</span> },
   ].filter(Boolean) as { Icon: typeof MapPin; content: React.ReactNode }[]

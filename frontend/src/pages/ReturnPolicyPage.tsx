@@ -1,5 +1,6 @@
 import { MessageCircle, PhoneCall, RotateCcw } from 'lucide-react'
 import { Link } from 'react-router-dom'
+import { formatIndiaPhone, telHref } from '../lib/format'
 import { whatsappUrl } from '../lib/links'
 import { useStore } from '../store/StoreContext'
 import InfoPageLayout from './InfoPageLayout'
@@ -50,10 +51,10 @@ export default function ReturnPolicyPage() {
           </Link>
           {hasPhone && (
             <a
-              href={`tel:${business.phone.replace(/\s/g, '')}`}
+              href={telHref(business.phone)}
               className="inline-flex h-10 items-center gap-2 rounded-full bg-brand/10 px-5 text-[13px] font-semibold text-brand no-underline transition-colors hover:bg-brand hover:text-white dark:bg-brand/20"
             >
-              Call {business.phone} <span aria-hidden className="h-4 w-px bg-current opacity-30" /> <PhoneCall size={14} aria-hidden />
+              Call {formatIndiaPhone(business.phone)} <span aria-hidden className="h-4 w-px bg-current opacity-30" /> <PhoneCall size={14} aria-hidden />
             </a>
           )}
           {hasWa && (

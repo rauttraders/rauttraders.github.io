@@ -1,6 +1,6 @@
 import type { BasketItem } from '../components/Navbar/BasketMenu'
 import type { OrderCustomerInfo, WhatsAppSettings } from '../store/types'
-import { calcBillTotals, formatINR, formatINRExact, formatRoundOff, toPaise } from './format'
+import { calcBillTotals, formatIndiaPhone, formatINR, formatINRExact, formatRoundOff, toPaise } from './format'
 
 export interface OrderCustomer {
   name: string
@@ -69,7 +69,7 @@ function buildMessage(
   const shop = [
     wa.showShopName && biz.name ? `*${biz.name}*` : '',
     wa.showAddress && biz.address ? `${e('📍', 'Address')}${biz.address}` : '',
-    wa.showPhone && biz.phone ? `${e('📞', 'Phone')}${biz.phone}` : '',
+    wa.showPhone && biz.phone ? `${e('📞', 'Phone')}${formatIndiaPhone(biz.phone)}` : '',
     wa.showHours && biz.hours ? `${e('🕘', 'Hours')}${biz.hours}` : '',
   ].filter(Boolean)
   const shown = opt.maxItems ? items.slice(0, opt.maxItems) : items

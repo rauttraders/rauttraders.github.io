@@ -1,5 +1,6 @@
 import { ShieldCheck } from 'lucide-react'
 import { Link } from 'react-router-dom'
+import { formatIndiaPhone, telHref } from '../lib/format'
 import { useStore } from '../store/StoreContext'
 import InfoPageLayout from './InfoPageLayout'
 
@@ -49,7 +50,7 @@ export default function PrivacyPolicyPage() {
           If you have any questions or would like us to remove a submitted enquiry or order record, please reach out via our{' '}
           <Link to="/#contact" className="font-semibold text-brand no-underline hover:underline">Contact Us</Link> section
           {business.email ? <> or email <a href={`mailto:${business.email}`} className="font-semibold text-brand no-underline hover:underline">{business.email}</a></> : null}
-          {business.phone ? <> or call <a href={`tel:${business.phone.replace(/\s/g, '')}`} className="font-semibold text-brand no-underline hover:underline">{business.phone}</a></> : null}.
+          {business.phone ? <> or call <a href={telHref(business.phone)} className="font-semibold text-brand no-underline hover:underline">{formatIndiaPhone(business.phone)}</a></> : null}.
         </p>
       </section>
     </InfoPageLayout>

@@ -52,3 +52,18 @@ export function formatRoundOff(roundOffPaise: number): string {
   const sign = roundOffPaise > 0 ? '+' : '-'
   return `${sign}₹${(Math.abs(roundOffPaise) / 100).toFixed(2)}`
 }
+
+/** Formats a stored Indian phone string (e.g. "919876543210") as "+91 9876543210" for display. */
+export function formatIndiaPhone(raw: string): string {
+  const s = raw.trim()
+  if (!s) return ''
+  const digits = s.replace(/\D/g, '')
+  if (digits.length === 12 && digits.startsWith('91')) return `+91 ${digits.slice(2)}`
+  if (digits.length === 10) return `+91 ${digits}`
+  return s
+}
+
+/** Formats a stored phone string into a valid tel: href. */
+export function telHref(raw: string): string {
+  return `tel:${formatIndiaPhone(raw).replace(/\s/g, '')}`
+}

@@ -2,6 +2,7 @@ import Reveal from '../ui/Reveal'
 import SectionHeader from '../ui/SectionHeader'
 import { AboutSkeleton } from '../ui/Skeleton'
 import { CalendarDays, Clock, Handshake, Layers, Mail, MapPin, Navigation, Package, Phone, ShieldCheck, Tag, Truck } from 'lucide-react'
+import { formatIndiaPhone, telHref } from '../../lib/format'
 import { hasValidLocation, mapDirectionsUrl, mapEmbedUrl } from '../../lib/links'
 import { useStore } from '../../store/StoreContext'
 import { useLanguage } from '../../hooks/useLanguage'
@@ -24,7 +25,7 @@ export default function AboutSection() {
   // Only show contact rows that have been filled in
   const contactRows = [
     { Icon: MapPin, label: t('address'), value: company.address, href: undefined, span2: true },
-    { Icon: Phone, label: t('phone'), value: company.phone, href: `tel:${company.phone.replace(/\s/g, '')}`, span2: false },
+    { Icon: Phone, label: t('phone'), value: formatIndiaPhone(company.phone), href: telHref(company.phone), span2: false },
     { Icon: Mail, label: t('email'), value: company.email, href: `mailto:${company.email}`, span2: false },
     { Icon: Clock, label: t('hours'), value: company.hours, href: undefined, span2: true },
   ].filter((r) => r.value.trim())

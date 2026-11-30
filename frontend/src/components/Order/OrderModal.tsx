@@ -1,7 +1,7 @@
 import { CheckCircle2, ChevronDown, Copy, Globe, MessageCircle, ReceiptText, RefreshCw, TriangleAlert, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError } from '../../lib/api'
-import { formatINR } from '../../lib/format'
+import { formatIndiaPhone, formatINR } from '../../lib/format'
 import { whatsappUrl, whatsappWebUrl } from '../../lib/links'
 import { basketTotal, buildBasketMessage } from '../../lib/order'
 import { useStore } from '../../store/StoreContext'
@@ -359,7 +359,7 @@ export default function OrderModal({ items, onClose, onOrderPlaced, onSent }: Or
                 {retrying ? t('retrying') : t('retrySaving')} <RefreshCw size={14} className={retrying ? 'animate-spin' : ''} aria-hidden />
               </button>
             )}
-            <p className="m-0 text-[11.5px] leading-snug text-muted">{t('laptopTip')} {settings.business.phone}</p>
+            <p className="m-0 text-[11.5px] leading-snug text-muted">{t('laptopTip')} {formatIndiaPhone(settings.business.phone)}</p>
             <button type="button" onClick={onSent} className="h-10 cursor-pointer border-0 bg-transparent text-[13px] font-semibold text-muted hover:text-ink">{t('done')}</button>
           </div>
         </div>
