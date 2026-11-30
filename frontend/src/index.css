@@ -177,6 +177,16 @@ html.dark ::-webkit-scrollbar-thumb:hover { background: #ef5350; background-clip
   }
   #printable-receipt thead { display: table-header-group; }
   #printable-receipt tr { break-inside: avoid; page-break-inside: avoid; }
+  .receipt-preview-sheet {
+    break-inside: avoid;
+    page-break-inside: avoid;
+    box-shadow: none !important;
+    margin: 0 !important;
+  }
+  .receipt-preview-sheet + .receipt-preview-sheet {
+    break-before: page;
+    page-break-before: always;
+  }
   body { background: white !important; }
   * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
   .no-print { display: none !important; }

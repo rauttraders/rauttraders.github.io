@@ -137,10 +137,20 @@ function base64ToBytes(b64: string): Uint8Array {
   return out
 }
 
-interface PageImage {
-  jpegBytes: Uint8Array
+export interface ReceiptPagePreview {
+  dataUrl: string
   pxW: number
   pxH: number
+  orderId: string
+}
+
+export interface CombinedReceiptsPreview {
+  file: File
+  pages: ReceiptPagePreview[]
+}
+
+interface PageImage extends ReceiptPagePreview {
+  jpegBytes: Uint8Array
 }
 
 /** Builds a valid multi-page A4 PDF 1.4 binary from one or more JPEG page slices. */
@@ -640,9 +650,11 @@ async function renderReceiptPages(
     sctx.drawImage(canvas, 0, srcY, W, sliceH, 0, 0, W, sliceH)
     const dataUrl = sliceCanvas.toDataURL('image/jpeg', 0.92)
     pages.push({
+      dataUrl,
       jpegBytes: base64ToBytes(dataUrl.split(',')[1]),
       pxW: W,
       pxH: sliceH,
+      orderId: order.id,
     })
   }
 
@@ -657,13 +669,12 @@ export async function generateReceiptPdfFile(order: ReceiptOrder, biz: PdfBusine
   return new File([blob], `Receipt-${order.id}.pdf`, { type: 'application/pdf' })
 }
 
-/** Combines multiple selected receipts into one PDF, starting every receipt on a new A4 page. */
-export async function generateCombinedReceiptsPdfFile(
+/** Builds a combined multi-page PDF plus A4 page preview images (one receipt per new page). */
+export async function generateCombinedReceiptsPreview(
   orders: ReceiptOrder[],
   biz: PdfBusiness,
   lang: Lang = 'en',
-): Promise<File> {
-  if (orders.length === 1) return generateReceiptPdfFile(orders[0], biz, lang)
+): Promise<CombinedReceiptsPreview> {
   const logo = await loadImage(logoUrl)
   const allPages: PageImage[] = []
   for (const order of orders) {
@@ -672,6 +683,21 @@ export async function generateCombinedReceiptsPdfFile(
   }
   const pdfBytes = buildMultiPageA4Pdf(allPages)
   const blob = new Blob([pdfBytes.buffer as ArrayBuffer], { type: 'application/pdf' })
-  const stamp = new Date().toISOString().slice(0, 10)
-  return new File([blob], `Receipts-${orders.length}-orders-${stamp}.pdf`, { type: 'application/pdf' })
+  const filename =
+    orders.length === 1
+      ? `Receipt-${orders[0].id}.pdf`
+      : `Receipts-${orders.length}-orders-${new Date().toISOString().slice(0, 10)}.pdf`
+  return {
+    file: new File([blob], filename, { type: 'application/pdf' }),
+    pages: allPages.map(({ dataUrl, pxW, pxH, orderId }) => ({ dataUrl, pxW, pxH, orderId })),
+  }
+}
+
+/** Combines multiple selected receipts into one PDF, starting every receipt on a new A4 page. */
+export async function generateCombinedReceiptsPdfFile(
+  orders: ReceiptOrder[],
+  biz: PdfBusiness,
+  lang: Lang = 'en',
+): Promise<File> {
+  return (await generateCombinedReceiptsPreview(orders, biz, lang)).file
 }

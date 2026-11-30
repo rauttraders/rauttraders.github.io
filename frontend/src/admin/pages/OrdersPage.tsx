@@ -1,11 +1,17 @@
-import { Check, ChevronDown, Copy, Download, IndianRupee, MessageCircle, Package, Plus, ReceiptText, RefreshCw, RotateCcw, Search, ShoppingBag, Trash2 } from 'lucide-react'
+import { Check, ChevronDown, Copy, Download, Eye, IndianRupee, MessageCircle, Package, Plus, ReceiptText, RefreshCw, RotateCcw, Search, ShoppingBag, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import CombinedReceiptsPreviewDialog from '../../components/Order/CombinedReceiptsPreviewDialog'
 import { useConfirm } from '../../components/ui/ConfirmDialog'
 import { useToast } from '../../components/ui/Toast'
 import ReceiptDialog from '../../components/Order/ReceiptDialog'
 import { useAdminI18n } from '../../i18n/adminTranslations'
 import { formatINR } from '../../lib/format'
-import { downloadPdfFile, generateCombinedReceiptsPdfFile } from '../../lib/receiptPdf'
+import {
+  downloadPdfFile,
+  generateCombinedReceiptsPdfFile,
+  generateCombinedReceiptsPreview,
+  type CombinedReceiptsPreview,
+} from '../../lib/receiptPdf'
 import { useStore } from '../../store/StoreContext'
 import type { Order } from '../../store/types'
 import { inr } from '../analytics'
@@ -221,7 +227,8 @@ export default function OrdersPage() {
   const [q, setQ] = useState('')
   const [openId, setOpenId] = useState<string | null>(null)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
-  const [pdfBusy, setPdfBusy] = useState<'download' | 'wa' | null>(null)
+  const [pdfBusy, setPdfBusy] = useState<'preview' | 'download' | 'wa' | null>(null)
+  const [pdfPreview, setPdfPreview] = useState<CombinedReceiptsPreview | null>(null)
   const [receiptOrder, setReceiptOrder] = useState<Order | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const [showManual, setShowManual] = useState(false)
@@ -344,22 +351,45 @@ export default function OrdersPage() {
     })
   }
 
-  const makeCombinedPdf = () =>
-    generateCombinedReceiptsPdfFile(
-      selectedOrders,
-      {
-        businessName: settings.business.name,
-        businessPhone: settings.business.phone,
-        businessAddress: settings.business.address,
-      },
-      language,
-    )
+  const pdfBiz = {
+    businessName: settings.business.name,
+    businessPhone: settings.business.phone,
+    businessAddress: settings.business.address,
+  }
+
+  const shareCombinedFileOnWhatsApp = async (file: File) => {
+    const summary = `Receipts: ${selectedOrders.map((o) => o.id).join(', ')}`
+    if (typeof navigator.share === 'function' && navigator.canShare?.({ files: [file] })) {
+      await navigator.share({
+        files: [file],
+        title: `Receipts (${selectedOrders.length})`,
+        text: summary,
+      })
+      return
+    }
+    downloadPdfFile(file)
+    toast.info(`Downloaded ${file.name} — attach it in WhatsApp`)
+    window.open(`https://wa.me/?text=${encodeURIComponent(summary)}`, '_blank', 'noopener,noreferrer')
+  }
+
+  const handlePreviewCombinedPdf = async () => {
+    if (!selectedOrders.length || pdfBusy) return
+    setPdfBusy('preview')
+    try {
+      const preview = await generateCombinedReceiptsPreview(selectedOrders, pdfBiz, language)
+      setPdfPreview(preview)
+    } catch {
+      toast.error('Could not generate PDF preview. Please try again.')
+    } finally {
+      setPdfBusy(null)
+    }
+  }
 
   const handleDownloadCombinedPdf = async () => {
     if (!selectedOrders.length || pdfBusy) return
     setPdfBusy('download')
     try {
-      const file = await makeCombinedPdf()
+      const file = await generateCombinedReceiptsPdfFile(selectedOrders, pdfBiz, language)
       downloadPdfFile(file)
       toast.success(`Downloaded ${file.name}`)
     } catch {
@@ -373,19 +403,8 @@ export default function OrdersPage() {
     if (!selectedOrders.length || pdfBusy) return
     setPdfBusy('wa')
     try {
-      const file = await makeCombinedPdf()
-      const summary = `Receipts: ${selectedOrders.map((o) => o.id).join(', ')}`
-      if (typeof navigator.share === 'function' && navigator.canShare?.({ files: [file] })) {
-        await navigator.share({
-          files: [file],
-          title: `Receipts (${selectedOrders.length})`,
-          text: summary,
-        })
-        return
-      }
-      downloadPdfFile(file)
-      toast.info(`Downloaded ${file.name} — attach it in WhatsApp`)
-      window.open(`https://wa.me/?text=${encodeURIComponent(summary)}`, '_blank', 'noopener,noreferrer')
+      const file = await generateCombinedReceiptsPdfFile(selectedOrders, pdfBiz, language)
+      await shareCombinedFileOnWhatsApp(file)
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return
       toast.error('Could not prepare combined PDF for WhatsApp.')
@@ -409,6 +428,24 @@ export default function OrdersPage() {
     <div className={`mx-auto flex max-w-[980px] flex-col gap-5 max-md:gap-3.5 ${selectedOrders.length ? 'pb-24' : ''}`}>
       {receiptOrder && (
         <ReceiptDialog order={receiptOrder} onClose={() => setReceiptOrder(null)} />
+      )}
+      {pdfPreview && (
+        <CombinedReceiptsPreviewDialog
+          preview={pdfPreview}
+          onClose={() => setPdfPreview(null)}
+          onDownload={(file) => {
+            downloadPdfFile(file)
+            toast.success(`Downloaded ${file.name}`)
+          }}
+          onShareWhatsApp={async (file) => {
+            try {
+              await shareCombinedFileOnWhatsApp(file)
+            } catch (err) {
+              if (err instanceof DOMException && err.name === 'AbortError') return
+              toast.error('Could not prepare combined PDF for WhatsApp.')
+            }
+          }}
+        />
       )}
       <div className="grid grid-cols-3 gap-3 max-md:grid-cols-2 max-md:gap-2">
         {[
@@ -535,7 +572,7 @@ export default function OrdersPage() {
         <div
           role="region"
           aria-label={ta('ordersSelected', { n: selectedOrders.length })}
-          className="fixed bottom-4 left-1/2 z-40 flex w-[calc(100%-24px)] max-w-[740px] -translate-x-1/2 flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[#ececf0] bg-white/95 px-4 py-3 shadow-[0_12px_36px_rgba(0,0,0,0.18)] backdrop-blur-md dark:border-[#45464c] dark:bg-[#2c2d32]/95 max-sm:px-3 max-sm:py-2.5"
+          className="fixed bottom-4 left-1/2 z-40 flex w-[calc(100%-24px)] max-w-[820px] -translate-x-1/2 flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[#ececf0] bg-white/95 px-4 py-3 shadow-[0_12px_36px_rgba(0,0,0,0.18)] backdrop-blur-md dark:border-[#45464c] dark:bg-[#2c2d32]/95 max-sm:px-3 max-sm:py-2.5"
         >
           <div className="flex flex-wrap items-center gap-2.5">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-[#dcfce7] px-3 py-1 text-[12.5px] font-bold text-[#15803d] dark:bg-[#14532d]/60 dark:text-[#4ade80]">
@@ -559,12 +596,20 @@ export default function OrdersPage() {
               {ta('clearSelection')}
             </button>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 max-sm:gap-1.5">
+            <button
+              type="button"
+              disabled={pdfBusy !== null}
+              onClick={() => void handlePreviewCombinedPdf()}
+              className={`${btnSoft} !h-9 !rounded-full !px-3.5 !text-[12.5px] max-sm:!px-3 max-sm:!text-[12px]`}
+            >
+              {pdfBusy === 'preview' ? ta('preparingPdf') : ta('previewPdf')} <span aria-hidden className="h-4 w-px bg-current opacity-30" /> <Eye size={14} aria-hidden />
+            </button>
             <button
               type="button"
               disabled={pdfBusy !== null}
               onClick={() => void handleShareCombinedWhatsApp()}
-              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border-0 bg-[#25D366]/15 px-3.5 text-[12.5px] font-semibold text-[#15803d] transition-colors hover:bg-[#25D366] hover:text-white disabled:cursor-wait disabled:opacity-60 dark:bg-[#25D366]/20 dark:text-[#4ade80] dark:hover:text-white"
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border-0 bg-[#25D366]/15 px-3.5 text-[12.5px] font-semibold text-[#15803d] transition-colors hover:bg-[#25D366] hover:text-white disabled:cursor-wait disabled:opacity-60 dark:bg-[#25D366]/20 dark:text-[#4ade80] dark:hover:text-white max-sm:px-3 max-sm:text-[12px]"
             >
               {pdfBusy === 'wa' ? ta('preparingPdf') : ta('shareWhatsApp')} <span aria-hidden className="h-4 w-px bg-current opacity-30" /> <MessageCircle size={14} aria-hidden />
             </button>
@@ -572,7 +617,7 @@ export default function OrdersPage() {
               type="button"
               disabled={pdfBusy !== null}
               onClick={() => void handleDownloadCombinedPdf()}
-              className={`${btnPrimary} !h-9 !px-4 !text-[12.5px]`}
+              className={`${btnPrimary} !h-9 !px-4 !text-[12.5px] max-sm:!px-3 max-sm:!text-[12px]`}
             >
               {pdfBusy === 'download' ? ta('preparingPdf') : ta('downloadCombinedPdf')} <span aria-hidden className="h-4 w-px shrink-0 bg-white/40" /> <Download size={14} aria-hidden />
             </button>

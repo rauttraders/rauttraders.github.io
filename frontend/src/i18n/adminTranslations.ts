@@ -175,6 +175,11 @@ const adminEn = {
   shareWhatsApp: 'WhatsApp',
   preparingPdf: 'Preparing PDF…',
   selectOrderForPdf: 'Select order {id}',
+  previewPdf: 'Preview',
+  pdfPreviewTitle: 'PDF Preview ({count} pages)',
+  pageOfTotal: 'Page {page} of {total} · {id}',
+  printBtn: 'Print',
+  downloadPdfBtn: 'Download',
 
   // Inbox page
   inboxTitle: 'Inbox',
@@ -591,6 +596,11 @@ const adminHi: AdminDict = {
   shareWhatsApp: 'व्हाट्सएप',
   preparingPdf: 'PDF तैयार हो रहा है…',
   selectOrderForPdf: 'ऑर्डर {id} चुनें',
+  previewPdf: 'पूर्वावलोकन',
+  pdfPreviewTitle: 'PDF पूर्वावलोकन ({count} पृष्ठ)',
+  pageOfTotal: 'पृष्ठ {page} / {total} · {id}',
+  printBtn: 'प्रिंट',
+  downloadPdfBtn: 'डाउनलोड',
 
   inboxTitle: 'इनबॉक्स',
   archivedMessages: 'आर्काइव किए गए संदेश',
@@ -996,6 +1006,11 @@ const adminMr: AdminDict = {
   shareWhatsApp: 'व्हॉट्सअॅप',
   preparingPdf: 'PDF तयार होत आहे…',
   selectOrderForPdf: 'ऑर्डर {id} निवडा',
+  previewPdf: 'पूर्वावलोकन',
+  pdfPreviewTitle: 'PDF पूर्वावलोकन ({count} पाने)',
+  pageOfTotal: 'पान {page} / {total} · {id}',
+  printBtn: 'प्रिंट',
+  downloadPdfBtn: 'डाउनलोड',
 
   inboxTitle: 'इनबॉक्स',
   archivedMessages: 'संग्रहित संदेश',
