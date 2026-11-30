@@ -216,13 +216,13 @@ export default function OrderReceipt({ order, businessName = 'Raut Traders', bus
               <span className="text-[#555555]">{t('subTotalLabel')}</span>
               <span className="font-medium tabular-nums text-[#222222]">{formatINR(subtotal)}</span>
             </div>
-            <div className="flex items-center justify-between gap-2 border-b border-[#777777] px-3 py-1.5">
-              <span className="text-[#555555]">{t('delivery')}</span>
-              <span className="font-medium text-[#222222]">{t('agreedOnWa')}</span>
-            </div>
-            <div className="flex items-center justify-between gap-2 bg-[#F2F2F2] px-3 py-2 font-bold text-[#222222]">
+            <div className="flex items-center justify-between gap-2 border-b border-[#777777] bg-[#F2F2F2] px-3 py-2 font-bold text-[#222222]">
               <span className="text-[13px]">{t('total')}</span>
               <span className="text-[14px] tabular-nums">{formatINR(order.total)}</span>
+            </div>
+            <div className="flex flex-1 flex-col items-center justify-end px-3 pb-2 pt-9 text-center">
+              <span className="block w-40 border-t border-dashed border-[#555555]" aria-hidden />
+              <span className="mt-1 text-[11px] font-semibold text-[#555555]">{t('authorizedSign')}</span>
             </div>
           </div>
         </div>
