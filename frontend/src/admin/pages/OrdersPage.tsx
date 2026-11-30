@@ -1,10 +1,11 @@
-import { ChevronDown, Copy, Download, IndianRupee, Package, Plus, ReceiptText, RefreshCw, RotateCcw, Search, ShoppingBag, Trash2 } from 'lucide-react'
+import { Check, ChevronDown, Copy, Download, IndianRupee, MessageCircle, Package, Plus, ReceiptText, RefreshCw, RotateCcw, Search, ShoppingBag, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useConfirm } from '../../components/ui/ConfirmDialog'
 import { useToast } from '../../components/ui/Toast'
 import ReceiptDialog from '../../components/Order/ReceiptDialog'
 import { useAdminI18n } from '../../i18n/adminTranslations'
 import { formatINR } from '../../lib/format'
+import { downloadPdfFile, generateCombinedReceiptsPdfFile } from '../../lib/receiptPdf'
 import { useStore } from '../../store/StoreContext'
 import type { Order } from '../../store/types'
 import { inr } from '../analytics'
@@ -17,6 +18,7 @@ import { btnDanger, btnPrimary, btnSoft } from '../ui/Card'
 type Range = 'today' | '7' | '30' | 'all'
 
 const time = (iso: string) => new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })
+const dateOnly = (iso: string) => new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
 const full = (iso: string) => new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })
 const dayLabel = (iso: string, todayStr: string, yesterdayStr: string, locale: string) => {
   const d = new Date(iso)
@@ -61,13 +63,28 @@ function orderText(o: Order): string {
   ].join('\n')
 }
 
-function OrderRow({ order, open, onToggle, onReceipt }: { order: Order; open: boolean; onToggle: () => void; onReceipt: () => void }) {
+function OrderRow({
+  order,
+  open,
+  selected,
+  onToggle,
+  onSelectToggle,
+  onReceipt,
+}: {
+  order: Order
+  open: boolean
+  selected: boolean
+  onToggle: () => void
+  onSelectToggle: () => void
+  onReceipt: () => void
+}) {
   const { deleteOrder } = useStore()
   const { ta } = useAdminI18n()
   const confirm = useConfirm()
   const toast = useToast()
   const [copied, setCopied] = useState(false)
   const u = units(order)
+  const customerLabel = order.customer?.name?.trim() || order.customer?.shopName?.trim()
 
   const copy = async () => {
     try {
@@ -81,18 +98,43 @@ function OrderRow({ order, open, onToggle, onReceipt }: { order: Order; open: bo
   }
 
   return (
-    <li className="overflow-hidden rounded-2xl border border-[#ececf0] bg-white shadow-[0_1px_3px_rgba(0,0,0,0.04)] dark:border-[#45464c] dark:bg-[#34353a]">
-      <button type="button" aria-expanded={open} onClick={onToggle} className="flex w-full cursor-pointer items-center gap-4 border-0 bg-transparent p-4 text-left max-md:gap-2.5 max-md:p-3">
-        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand/10 text-brand dark:bg-brand/20 max-md:h-9 max-md:w-9">
-          <ShoppingBag size={18} className="max-md:h-4 max-md:w-4" aria-hidden />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block text-[15px] font-bold text-ink max-md:text-[13.5px]">{order.id}</span>
-          <span className="block text-xs text-muted max-md:text-[11px]">{time(order.createdAt)} · {order.items.length} {order.items.length === 1 ? ta('productWord') : ta('productsWord')} · {u} {u === 1 ? ta('unitWord') : ta('unitsWord')}</span>
-        </span>
-        <span className="text-[16px] font-extrabold text-ink max-md:text-[14px]">{inr(order.total)}</span>
-        <ChevronDown size={18} aria-hidden className={`shrink-0 text-muted transition-transform ${open ? 'rotate-180' : ''}`} />
-      </button>
+    <li className={`overflow-hidden rounded-2xl border bg-white shadow-[0_1px_3px_rgba(0,0,0,0.04)] transition-colors dark:bg-[#34353a] ${selected ? 'border-[#16a34a]/55 dark:border-[#4ade80]/50' : 'border-[#ececf0] dark:border-[#45464c]'}`}>
+      <div className="flex w-full items-center gap-4 p-4 max-md:gap-2.5 max-md:p-3">
+        <button
+          type="button"
+          aria-pressed={selected}
+          aria-label={ta('selectOrderForPdf', { id: order.id })}
+          onClick={onSelectToggle}
+          className={`flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 transition-colors max-md:h-9 max-md:w-9 ${
+            selected
+              ? 'bg-[#dcfce7] text-[#16a34a] ring-2 ring-[#16a34a]/35 dark:bg-[#14532d]/60 dark:text-[#4ade80] dark:ring-[#4ade80]/40'
+              : 'bg-brand/10 text-brand hover:bg-brand/20 dark:bg-brand/20'
+          }`}
+        >
+          {selected ? (
+            <Check size={19} strokeWidth={2.75} className="max-md:h-4 max-md:w-4" aria-hidden />
+          ) : (
+            <ShoppingBag size={18} className="max-md:h-4 max-md:w-4" aria-hidden />
+          )}
+        </button>
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={onToggle}
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-4 border-0 bg-transparent p-0 text-left max-md:gap-2.5"
+        >
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[15px] font-bold text-ink max-md:text-[13.5px]">
+              {customerLabel ? `${customerLabel} · ${order.id}` : order.id}
+            </span>
+            <span className="block text-xs text-muted max-md:text-[11px]">
+              {dateOnly(order.createdAt)} · {time(order.createdAt)} · {order.items.length} {order.items.length === 1 ? ta('productWord') : ta('productsWord')} · {u} {u === 1 ? ta('unitWord') : ta('unitsWord')}
+            </span>
+          </span>
+          <span className="text-[16px] font-extrabold text-ink max-md:text-[14px]">{inr(order.total)}</span>
+          <ChevronDown size={18} aria-hidden className={`shrink-0 text-muted transition-transform ${open ? 'rotate-180' : ''}`} />
+        </button>
+      </div>
 
       {open && (
         <div className="border-t border-[#ececf0] px-4 pb-4 pt-3 dark:border-[#45464c]">
@@ -158,7 +200,7 @@ function OrderRow({ order, open, onToggle, onReceipt }: { order: Order; open: bo
 }
 
 export default function OrdersPage() {
-  const { orders, products, refreshOrders, refreshAllOrders, createManualOrder, exportJson, deleteOrdersOlderThan } = useStore()
+  const { orders, products, settings, refreshOrders, refreshAllOrders, createManualOrder, exportJson, deleteOrdersOlderThan } = useStore()
   const { ta, language } = useAdminI18n()
   const confirm = useConfirm()
   const toast = useToast()
@@ -172,6 +214,8 @@ export default function OrdersPage() {
   const [range, setRange] = useState<Range>('all')
   const [q, setQ] = useState('')
   const [openId, setOpenId] = useState<string | null>(null)
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
+  const [pdfBusy, setPdfBusy] = useState<'download' | 'wa' | null>(null)
   const [receiptOrder, setReceiptOrder] = useState<Order | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const [showManual, setShowManual] = useState(false)
@@ -283,6 +327,66 @@ export default function OrdersPage() {
 
   const totalValue = rows.reduce((s, o) => s + o.total, 0)
   const totalUnits = rows.reduce((s, o) => s + units(o), 0)
+  const selectedOrders = useMemo(() => rows.filter((o) => selectedIds.has(o.id)), [rows, selectedIds])
+
+  const toggleSelect = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  const makeCombinedPdf = () =>
+    generateCombinedReceiptsPdfFile(
+      selectedOrders,
+      {
+        businessName: settings.business.name,
+        businessPhone: settings.business.phone,
+        businessAddress: settings.business.address,
+      },
+      language,
+    )
+
+  const handleDownloadCombinedPdf = async () => {
+    if (!selectedOrders.length || pdfBusy) return
+    setPdfBusy('download')
+    try {
+      const file = await makeCombinedPdf()
+      downloadPdfFile(file)
+      toast.success(`Downloaded ${file.name}`)
+    } catch {
+      toast.error('Could not generate combined PDF. Please try again.')
+    } finally {
+      setPdfBusy(null)
+    }
+  }
+
+  const handleShareCombinedWhatsApp = async () => {
+    if (!selectedOrders.length || pdfBusy) return
+    setPdfBusy('wa')
+    try {
+      const file = await makeCombinedPdf()
+      const summary = `Receipts: ${selectedOrders.map((o) => o.id).join(', ')}`
+      if (typeof navigator.share === 'function' && navigator.canShare?.({ files: [file] })) {
+        await navigator.share({
+          files: [file],
+          title: `Receipts (${selectedOrders.length})`,
+          text: summary,
+        })
+        return
+      }
+      downloadPdfFile(file)
+      toast.info(`Downloaded ${file.name} — attach it in WhatsApp`)
+      window.open(`https://wa.me/?text=${encodeURIComponent(summary)}`, '_blank', 'noopener,noreferrer')
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return
+      toast.error('Could not prepare combined PDF for WhatsApp.')
+    } finally {
+      setPdfBusy(null)
+    }
+  }
 
   const exportCsv = () => {
     const url = URL.createObjectURL(new Blob([toCsv(rows)], { type: 'text/csv;charset=utf-8' }))
@@ -296,7 +400,7 @@ export default function OrdersPage() {
   const tab = (on: boolean) => `h-9 cursor-pointer whitespace-nowrap rounded-full border-0 px-4 text-[13px] font-semibold transition-colors max-md:h-8 max-md:px-3 max-md:text-[12px] ${on ? 'bg-brand text-white shadow-[0_3px_8px_rgba(239,83,80,0.4)]' : 'bg-white text-muted hover:text-ink dark:bg-[#34353a]'}`
 
   return (
-    <div className="mx-auto flex max-w-[980px] flex-col gap-5 max-md:gap-3.5">
+    <div className={`mx-auto flex max-w-[980px] flex-col gap-5 max-md:gap-3.5 ${selectedOrders.length ? 'pb-24' : ''}`}>
       {receiptOrder && (
         <ReceiptDialog order={receiptOrder} onClose={() => setReceiptOrder(null)} />
       )}
@@ -406,11 +510,68 @@ export default function OrdersPage() {
             <h2 className="mb-2 mt-0 px-1 text-[12px] font-bold uppercase tracking-[0.1em] text-muted">{g.label}</h2>
             <ul className="m-0 flex list-none flex-col gap-2 p-0">
               {g.items.map((o) => (
-                <OrderRow key={o.id} order={o} open={openId === o.id} onToggle={() => setOpenId(openId === o.id ? null : o.id)} onReceipt={() => setReceiptOrder(o)} />
+                <OrderRow
+                  key={o.id}
+                  order={o}
+                  open={openId === o.id}
+                  selected={selectedIds.has(o.id)}
+                  onToggle={() => setOpenId(openId === o.id ? null : o.id)}
+                  onSelectToggle={() => toggleSelect(o.id)}
+                  onReceipt={() => setReceiptOrder(o)}
+                />
               ))}
             </ul>
           </section>
         ))
+      )}
+
+      {selectedOrders.length > 0 && (
+        <div
+          role="region"
+          aria-label={ta('ordersSelected', { n: selectedOrders.length })}
+          className="fixed bottom-4 left-1/2 z-40 flex w-[calc(100%-24px)] max-w-[740px] -translate-x-1/2 flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[#ececf0] bg-white/95 px-4 py-3 shadow-[0_12px_36px_rgba(0,0,0,0.18)] backdrop-blur-md dark:border-[#45464c] dark:bg-[#2c2d32]/95 max-sm:px-3 max-sm:py-2.5"
+        >
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#dcfce7] px-3 py-1 text-[12.5px] font-bold text-[#15803d] dark:bg-[#14532d]/60 dark:text-[#4ade80]">
+              <Check size={14} strokeWidth={2.75} aria-hidden />
+              {ta('ordersSelected', { n: selectedOrders.length })}
+            </span>
+            {selectedOrders.length < rows.length && (
+              <button
+                type="button"
+                onClick={() => setSelectedIds(new Set(rows.map((o) => o.id)))}
+                className="cursor-pointer border-0 bg-transparent px-1.5 py-1 text-[12.5px] font-semibold text-ink hover:text-brand"
+              >
+                {ta('selectAllVisible')}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setSelectedIds(new Set())}
+              className="cursor-pointer border-0 bg-transparent px-1.5 py-1 text-[12.5px] font-semibold text-muted hover:text-ink"
+            >
+              {ta('clearSelection')}
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={pdfBusy !== null}
+              onClick={() => void handleShareCombinedWhatsApp()}
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border-0 bg-[#25D366]/15 px-3.5 text-[12.5px] font-semibold text-[#15803d] transition-colors hover:bg-[#25D366] hover:text-white disabled:cursor-wait disabled:opacity-60 dark:bg-[#25D366]/20 dark:text-[#4ade80] dark:hover:text-white"
+            >
+              {pdfBusy === 'wa' ? ta('preparingPdf') : ta('shareWhatsApp')} <span aria-hidden className="h-4 w-px bg-current opacity-30" /> <MessageCircle size={14} aria-hidden />
+            </button>
+            <button
+              type="button"
+              disabled={pdfBusy !== null}
+              onClick={() => void handleDownloadCombinedPdf()}
+              className={`${btnPrimary} !h-9 !px-4 !text-[12.5px]`}
+            >
+              {pdfBusy === 'download' ? ta('preparingPdf') : ta('downloadCombinedPdf')} <span aria-hidden className="h-4 w-px shrink-0 bg-white/40" /> <Download size={14} aria-hidden />
+            </button>
+          </div>
+        </div>
       )}
     </div>
   )

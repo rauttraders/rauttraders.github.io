@@ -12,22 +12,11 @@ import { useLanguage } from '../../hooks/useLanguage'
 import { useToast } from '../ui/Toast'
 import { buildBasketMessage } from '../../lib/order'
 import { whatsappUrl } from '../../lib/links'
-import { generateReceiptPdfFile } from '../../lib/receiptPdf'
+import { downloadPdfFile, generateReceiptPdfFile } from '../../lib/receiptPdf'
 
 interface Props {
   order: ReceiptOrder
   onClose: () => void
-}
-
-function triggerDownload(file: File) {
-  const url = URL.createObjectURL(file)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = file.name
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 5000)
 }
 
 export default function ReceiptDialog({ order, onClose }: Props) {
@@ -70,7 +59,7 @@ export default function ReceiptDialog({ order, onClose }: Props) {
     setDownloading(true)
     try {
       const file = await makePdf()
-      triggerDownload(file)
+      downloadPdfFile(file)
       toast.success(`Downloaded ${file.name}`)
     } catch {
       toast.error('Could not download receipt PDF. Please try again.')
@@ -95,7 +84,7 @@ export default function ReceiptDialog({ order, onClose }: Props) {
       }
 
       // Desktop / unsupported browsers: download the actual PDF file and open WhatsApp to attach it
-      triggerDownload(file)
+      downloadPdfFile(file)
       toast.info(`Downloaded ${file.name} — attach it in WhatsApp`)
       window.open(waHref, '_blank', 'noopener,noreferrer')
     } catch (err) {
