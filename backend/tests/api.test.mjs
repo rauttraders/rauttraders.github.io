@@ -141,7 +141,7 @@ section('Phase 1 guards: version 428 and shrink guard 409')
   check('shrink guard: >50% product drop without confirmShrink → 409', res.status === 409, res.status)
   res = await owner.put('/api/admin/state', { ...big, products: [big.products[0]], version: vBig, confirmShrink: true })
   check('shrink guard: confirmShrink: true allows explicit reset', res.status === 200, res.status)
-  await owner.putState(CATALOGUE)
+  await owner.putState({ ...CATALOGUE, confirmShrink: true })
 }
 
 section('Phase 2: diffed catalogue writes')
@@ -165,7 +165,7 @@ section('Phase 2: diffed catalogue writes')
   const delRes = await owner.put('/api/admin/state', { ...del1, version: addRes.data.version })
   const after = (await owner.get('/api/admin/state')).data
   check('deleting 1 product round-trips cleanly', delRes.status === 200 && after.products.length === 3 && after.products[0].price === 35)
-  await owner.putState(CATALOGUE)
+  await owner.putState({ ...CATALOGUE, confirmShrink: true })
 }
 
 section('Phase 3: incremental orders/since poll')
@@ -224,5 +224,5 @@ section('Grand total HALF_UP rounding on decimal prices')
     check(`order ${id} × ${qty} rounds grand total to ${want}`, res.status === 201 && res.data.total === want, JSON.stringify(res.data))
     if (res.data?.id) await owner.del(`/api/admin/orders/${res.data.id}`)
   }
-  await owner.putState(CATALOGUE)
+  await owner.putState({ ...CATALOGUE, confirmShrink: true })
 }

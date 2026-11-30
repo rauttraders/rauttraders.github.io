@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { CATALOGUE, check, Client, ctx, EVIL, freshIp, OWNER, ownerClient, PNG, section, SITE } from './helpers.mjs'
 
 const owner = await ownerClient()
-await owner.putState(CATALOGUE)
+await owner.putState({ ...CATALOGUE, confirmShrink: true })
 const anon = () => new Client()
 
 /** Runs a SQL statement on the temporary test database (to age rows / read them back). */
@@ -161,7 +161,7 @@ section('Input validation — admin catalogue')
   r = await owner.call('PUT', '/api/admin/state', '{"products": [', { json: true }); check('broken JSON → 400', r.status === 400, `${r.status}`)
   r = await owner.put('/api/admin/state', null); check('null body → 400', r.status === 400, `${r.status}`)
   r = await owner.call('PUT', '/api/admin/state', 'x'.repeat(30_000_000), { json: true }); check('a 30 MB body is refused (413)', r.status === 413, `${r.status}`)
-  await owner.putState(CATALOGUE)
+  await owner.putState({ ...CATALOGUE, confirmShrink: true })
 }
 
 section('Input validation — sign-in and account')
