@@ -99,7 +99,7 @@ function OrderRow({
 
   return (
     <li className={`overflow-hidden rounded-2xl border bg-white shadow-[0_1px_3px_rgba(0,0,0,0.04)] transition-colors dark:bg-[#34353a] ${selected ? 'border-[#16a34a]/55 dark:border-[#4ade80]/50' : 'border-[#ececf0] dark:border-[#45464c]'}`}>
-      <div className="flex w-full items-center gap-4 p-4 max-md:gap-2.5 max-md:p-3">
+      <div className="flex w-full items-center gap-4 p-4 max-md:gap-2 max-md:p-3">
         <button
           type="button"
           aria-pressed={selected}
@@ -121,17 +121,23 @@ function OrderRow({
           type="button"
           aria-expanded={open}
           onClick={onToggle}
-          className="flex min-w-0 flex-1 cursor-pointer items-center gap-4 border-0 bg-transparent p-0 text-left max-md:gap-2.5"
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-4 border-0 bg-transparent p-0 text-left max-md:gap-2"
         >
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-[15px] font-bold text-ink max-md:text-[13.5px]">
-              {customerLabel ? `${customerLabel} · ${order.id}` : order.id}
+            <span className="block text-[15px] font-bold text-ink md:truncate max-md:break-words max-md:text-[11.5px] max-md:leading-snug">
+              {customerLabel ? (
+                <>
+                  {customerLabel} · <span className="whitespace-nowrap">{order.id}</span>
+                </>
+              ) : (
+                order.id
+              )}
             </span>
-            <span className="block text-xs text-muted max-md:text-[11px]">
+            <span className="block text-xs text-muted max-md:mt-0.5 max-md:text-[10.5px] max-md:leading-snug">
               {dateOnly(order.createdAt)} · {time(order.createdAt)} · {order.items.length} {order.items.length === 1 ? ta('productWord') : ta('productsWord')} · {u} {u === 1 ? ta('unitWord') : ta('unitsWord')}
             </span>
           </span>
-          <span className="text-[16px] font-extrabold text-ink max-md:text-[14px]">{inr(order.total)}</span>
+          <span className="whitespace-nowrap text-[16px] font-extrabold text-ink max-md:text-[13px]">{inr(order.total)}</span>
           <ChevronDown size={18} aria-hidden className={`shrink-0 text-muted transition-transform ${open ? 'rotate-180' : ''}`} />
         </button>
       </div>
