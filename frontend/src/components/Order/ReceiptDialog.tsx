@@ -12,7 +12,7 @@ import { useLanguage } from '../../hooks/useLanguage'
 import { useToast } from '../ui/Toast'
 import { buildBasketMessage } from '../../lib/order'
 import { whatsappUrl } from '../../lib/links'
-import { downloadPdfFile, generateReceiptPdfFile } from '../../lib/receiptPdf'
+import { downloadPdfFile, generateReceiptPdfFile, receiptDisplayPhone } from '../../lib/receiptPdf'
 
 interface Props {
   order: ReceiptOrder
@@ -43,12 +43,14 @@ export default function ReceiptDialog({ order, onClose }: Props) {
   )
   const waHref = whatsappUrl(settings, waText)
 
+  const receiptPhone = receiptDisplayPhone(settings.business)
+
   const makePdf = () =>
     generateReceiptPdfFile(
       order,
       {
         businessName: settings.business.name,
-        businessPhone: settings.business.phone,
+        businessPhone: receiptPhone,
         businessAddress: settings.business.address,
       },
       language,
@@ -145,7 +147,7 @@ export default function ReceiptDialog({ order, onClose }: Props) {
           <OrderReceipt
             order={order}
             businessName={settings.business.name}
-            businessPhone={settings.business.phone}
+            businessPhone={receiptPhone}
             businessAddress={settings.business.address}
           />
         </div>

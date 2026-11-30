@@ -8,7 +8,6 @@
 
 import { Fragment } from 'react'
 import { calcBillTotals, formatINR, formatINRExact, formatRoundOff, toPaise } from '../../lib/format'
-import { DEFAULT_RECEIPT_PHONE } from '../../lib/receiptPdf'
 import type { OrderCustomerInfo, OrderItem } from '../../store/types'
 import { useLanguage } from '../../hooks/useLanguage'
 import logoUrl from '../../assets/logo.png'
@@ -70,7 +69,7 @@ function InfoRows({ rows }: { rows: InfoRowItem[] }) {
 
 export default function OrderReceipt({ order, businessName = 'Raut Traders', businessPhone, businessAddress }: Props) {
   const { t } = useLanguage()
-  const displayPhone = businessPhone?.trim() || DEFAULT_RECEIPT_PHONE
+  const displayPhone = businessPhone?.trim() || ''
   const { subtotal, roundOffPaise, total: payableTotal } = calcBillTotals(order.items)
   const totalUnits = order.items.reduce((s, i) => s + i.qty, 0)
   const isPending = order.status === 'pending'
@@ -116,9 +115,11 @@ export default function OrderReceipt({ order, businessName = 'Raut Traders', bus
                 {businessAddress}
               </p>
             )}
-            <p className="m-0 mt-0.5 text-[11.5px] text-[#555555]">
-              {t('customerPhone')}: <span className="font-semibold text-[#222222]">{displayPhone}</span>
-            </p>
+            {displayPhone && (
+              <p className="m-0 mt-0.5 text-[11.5px] text-[#555555]">
+                {t('customerPhone')}: <span className="font-semibold text-[#222222]">{displayPhone}</span>
+              </p>
+            )}
           </div>
         </div>
 

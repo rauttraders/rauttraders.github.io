@@ -66,6 +66,7 @@ export default function SettingsPage() {
       return
     }
     const next = structuredClone(d)
+    next.business.receiptPhone = next.business.receiptPhone?.trim() ?? ''
     if (!hasLat || !hasLng) {
       delete (next.business as { lat?: number }).lat
       delete (next.business as { lng?: number }).lng
@@ -115,8 +116,18 @@ export default function SettingsPage() {
           <TextArea wrapClass="col-span-2 max-sm:col-span-1" label={ta('taglineLabel')} rows={2} value={d.business.tagline} onChange={(e) => up('business', { tagline: e.target.value })} />
           <TextArea wrapClass="col-span-2 max-sm:col-span-1" label={ta('addressLabel')} rows={2} value={d.business.address} onChange={(e) => up('business', { address: e.target.value })} />
           <IndiaPhoneInput label={ta('phoneLabel')} value={d.business.phone} onValueChange={(v) => up('business', { phone: v })} />
+          <TextInput
+            label={ta('receiptPhoneLabel')}
+            type="tel"
+            inputMode="tel"
+            maxLength={40}
+            placeholder="8485020576"
+            value={d.business.receiptPhone ?? ''}
+            onChange={(e) => up('business', { receiptPhone: e.target.value })}
+            hint={ta('receiptPhoneHint')}
+          />
           <TextInput label={ta('emailLabel')} type="email" value={d.business.email} onChange={(e) => up('business', { email: e.target.value })} />
-          <TextInput wrapClass="col-span-2 max-sm:col-span-1" label={ta('hoursLabel')} value={d.business.hours} onChange={(e) => up('business', { hours: e.target.value })} />
+          <TextInput label={ta('hoursLabel')} value={d.business.hours} onChange={(e) => up('business', { hours: e.target.value })} />
           {/* ── Map location ── */}
           <TextInput label={ta('latLabel')} type="number" step="any" value={d.business.lat == null || Number.isNaN(d.business.lat) ? '' : d.business.lat} onChange={(e) => up('business', { lat: num(e.target.value) })} hint={ta('latHint')} />
           <TextInput label={ta('lngLabel')} type="number" step="any" value={d.business.lng == null || Number.isNaN(d.business.lng) ? '' : d.business.lng} onChange={(e) => up('business', { lng: num(e.target.value) })} />

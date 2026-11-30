@@ -219,8 +219,9 @@ function buildMultiPageA4Pdf(pages: PageImage[]): Uint8Array {
   return pdf
 }
 
-/** Fallback shop contact number shown on receipts when Admin Site Settings phone is blank. */
-export const DEFAULT_RECEIPT_PHONE = '8485020576'
+/** Resolves the receipt header contact number from DB Site Settings (prefers dedicated receiptPhone, falls back to shop phone). */
+export const receiptDisplayPhone = (b: { receiptPhone?: string; phone?: string }): string =>
+  b.receiptPhone?.trim() || b.phone?.trim() || ''
 
 /** Triggers a browser download for a generated PDF File. */
 export function downloadPdfFile(file: File): void {
@@ -243,7 +244,7 @@ async function renderReceiptPages(
 ): Promise<PageImage[]> {
   const tr = TRANSLATIONS[lang] ?? TRANSLATIONS.en
   const businessName = biz.businessName?.trim() || 'Raut Traders'
-  const displayPhone = biz.businessPhone?.trim() || DEFAULT_RECEIPT_PHONE
+  const displayPhone = biz.businessPhone?.trim() || ''
   const W = 840
   const pageSliceH = Math.floor((A4_H / A4_W) * W)
   const frameX = 40
@@ -262,7 +263,7 @@ async function renderReceiptPages(
 
   mctx.font = `500 15px ${font}`
   const headerAddressLines = biz.businessAddress ? wrapText(mctx, biz.businessAddress, bizMaxTextW) : []
-  const bizTextH = 34 + headerAddressLines.length * 20 + 22
+  const bizTextH = 34 + headerAddressLines.length * 20 + (displayPhone ? 22 : 0)
   const bizHeaderH = Math.max(logo ? 98 : 66, bizTextH + 28)
 
   const headingY = pagePadY + 22
@@ -419,10 +420,12 @@ async function renderReceiptPages(
       ctx.fillText(ln, bizTextX, ty)
     }
   }
-  ty += 22
-  ctx.fillStyle = TEXT_PRIMARY
-  ctx.font = `600 15px ${font}`
-  ctx.fillText(`${tr.customerPhone}: ${displayPhone}`, bizTextX, ty)
+  if (displayPhone) {
+    ty += 22
+    ctx.fillStyle = TEXT_PRIMARY
+    ctx.font = `600 15px ${font}`
+    ctx.fillText(`${tr.customerPhone}: ${displayPhone}`, bizTextX, ty)
+  }
 
   // C. Bill To & Invoice Details
   const billingH = billingSubHdrH + billingBodyH

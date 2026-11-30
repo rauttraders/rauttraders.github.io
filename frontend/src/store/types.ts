@@ -103,6 +103,7 @@ export interface Settings {
     tagline: string
     address: string
     phone: string
+    receiptPhone?: string
     email: string
     hours: string
     /** With country code, digits only. Orders and enquiries are sent here. */

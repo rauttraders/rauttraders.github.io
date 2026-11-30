@@ -10,6 +10,7 @@ import {
   downloadPdfFile,
   generateCombinedReceiptsPdfFile,
   generateCombinedReceiptsPreview,
+  receiptDisplayPhone,
   type CombinedReceiptsPreview,
 } from '../../lib/receiptPdf'
 import { useStore } from '../../store/StoreContext'
@@ -354,7 +355,7 @@ export default function OrdersPage() {
 
   const pdfBiz = {
     businessName: settings.business.name,
-    businessPhone: settings.business.phone,
+    businessPhone: receiptDisplayPhone(settings.business),
     businessAddress: settings.business.address,
   }
 

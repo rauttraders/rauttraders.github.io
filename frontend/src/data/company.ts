@@ -9,6 +9,7 @@ export const defaultSettings: Settings = {
     tagline: '',
     address: '',
     phone: '',
+    receiptPhone: '',
     email: '',
     hours: '',
     whatsappNumber: '',
