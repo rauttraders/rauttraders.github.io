@@ -15,31 +15,33 @@ export default function ReturnPolicyPage() {
   return (
     <InfoPageLayout
       title="Return Policy"
-      subtitle={`Easy replacement and support for wholesale orders at ${name}`}
+      subtitle={`Clear delivery inspection and replacement guidelines for wholesale orders at ${name}`}
       icon={<RotateCcw size={24} aria-hidden />}
     >
       <section>
         <h2 className="m-0 mb-2 text-[18px] font-bold text-ink max-md:text-[16px]">1. Inspection at Delivery</h2>
         <p className="m-0">
-          Please check carton counts, outer seals, and product condition at the time of delivery. Our wholesale team takes care to supply genuine, fresh stock directly from authorized brand channels.
+          We kindly request you to carefully inspect all carton counts, outer seals, expiry dates, and product condition <strong>at the time of delivery in the presence of our delivery staff</strong>. Our team takes great care to supply genuine, fresh wholesale stock directly from authorized brand channels.
+        </p>
+        <p className="m-0 mt-2.5">
+          If you observe any damage, shortage, or inconvenience, please inform our delivery team immediately before accepting the goods. <strong>Once the delivery is accepted and our team leaves your shop premises, we are respectfully unable to take responsibility or entertain return or replacement claims afterward.</strong>
         </p>
       </section>
 
       <section>
-        <h2 className="m-0 mb-2 text-[18px] font-bold text-ink max-md:text-[16px]">2. Eligible Returns &amp; Replacements</h2>
-        <p className="m-0 mb-2">We accept return or replacement requests for wholesale orders under the following conditions:</p>
+        <h2 className="m-0 mb-2 text-[18px] font-bold text-ink max-md:text-[16px]">2. Eligible Returns &amp; Replacements (At Delivery Only)</h2>
+        <p className="m-0 mb-2">Returns or replacements are accepted strictly when pointed out to our delivery staff during handover under the following conditions:</p>
         <ul className="m-0 list-disc space-y-1.5 pl-5">
-          <li>Items delivered in damaged, torn, or leaking condition.</li>
-          <li>Wrong product, variant, or quantity supplied compared to your confirmed order.</li>
-          <li>Products received past or too close to their expiry date.</li>
+          <li>Items found in damaged, torn, or leaking condition at the time of delivery.</li>
+          <li>Wrong product, variant, or quantity mismatch noticed while checking your order at delivery.</li>
+          <li>Products found past or close to expiry upon inspection at delivery.</li>
         </ul>
       </section>
 
       <section>
-        <h2 className="m-0 mb-2 text-[18px] font-bold text-ink max-md:text-[16px]">3. How to Request a Return or Replacement</h2>
+        <h2 className="m-0 mb-2 text-[18px] font-bold text-ink max-md:text-[16px]">3. On-the-Spot Resolution</h2>
         <p className="m-0">
-          Please report any issue within <strong>24–48 hours of delivery</strong> along with your Order ID and a clear photo of the item. You can reach us directly through our{' '}
-          <Link to="/#contact" className="font-semibold text-brand no-underline hover:underline">Contact Us</Link> page or call us directly using the phone number displayed on the website.
+          Any eligible issue reported during delivery is settled right away with our team — either by excluding the affected items from your final bill, replacing them immediately if available, or adjusting your invoice balance as mutually agreed.
         </p>
 
         <div className="mt-4 flex flex-wrap gap-3">
@@ -68,13 +70,6 @@ export default function ReturnPolicyPage() {
             </a>
           )}
         </div>
-      </section>
-
-      <section>
-        <h2 className="m-0 mb-2 text-[18px] font-bold text-ink max-md:text-[16px]">4. Resolution</h2>
-        <p className="m-0">
-          Once verified by our team, eligible items are replaced on your next delivery route or adjusted against your order balance as agreed on WhatsApp or phone.
-        </p>
       </section>
     </InfoPageLayout>
   )
