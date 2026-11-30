@@ -429,7 +429,7 @@ async function renderReceiptPages(
     ty += 22
     ctx.fillStyle = TEXT_PRIMARY
     ctx.font = `600 15px ${font}`
-    ctx.fillText(`${tr.customerPhone}: ${displayPhone}`, bizTextX, ty)
+    ctx.fillText(`${tr.customerPhone} ${displayPhone}`, bizTextX, ty)
   }
 
   // C. Bill To & Invoice Details

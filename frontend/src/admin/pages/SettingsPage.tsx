@@ -50,8 +50,7 @@ export default function SettingsPage() {
     const errs: string[] = []
     const b = d.business
     if (!b.name.trim()) errs.push('Business name is required.')
-    // WhatsApp, receipt mobile, and map location are optional — warn only if partially filled
-    if (b.whatsappNumber.trim() && b.whatsappNumber.replace(/\D/g, '').length < 10) errs.push('WhatsApp number must include the country code (e.g. 919876543210).')
+    // Receipt mobile and map location are optional — warn only if partially filled
     if (b.receiptPhone?.trim() && b.receiptPhone.replace(/\D/g, '').length < 12) errs.push('Receipt mobile number must be 10 digits.')
     const hasLat = Number.isFinite(b.lat) && Math.abs(b.lat) <= 90
     const hasLng = Number.isFinite(b.lng) && Math.abs(b.lng) <= 180
@@ -111,8 +110,7 @@ export default function SettingsPage() {
       <Card>
         <PanelHeader icon={Store} title={ta('bizDetailsTitle')} subtitle={ta('bizDetailsSub')} />
         <div className="grid grid-cols-2 gap-4 max-sm:grid-cols-1">
-          <TextInput label={ta('bizNameLabel')} value={d.business.name} onChange={(e) => up('business', { name: e.target.value })} />
-          <IndiaPhoneInput label={ta('waNumSettingsLabel')} value={d.business.whatsappNumber} onValueChange={(v) => up('business', { whatsappNumber: v })} hint={ta('waNumSettingsHint')} />
+          <TextInput wrapClass="col-span-2 max-sm:col-span-1" label={ta('bizNameLabel')} value={d.business.name} onChange={(e) => up('business', { name: e.target.value })} />
           <TextArea wrapClass="col-span-2 max-sm:col-span-1" label={ta('taglineLabel')} rows={2} value={d.business.tagline} onChange={(e) => up('business', { tagline: e.target.value })} />
           <TextArea wrapClass="col-span-2 max-sm:col-span-1" label={ta('addressLabel')} rows={2} value={d.business.address} onChange={(e) => up('business', { address: e.target.value })} />
           <IndiaPhoneInput label={ta('phoneLabel')} value={d.business.phone} onValueChange={(v) => up('business', { phone: v })} />

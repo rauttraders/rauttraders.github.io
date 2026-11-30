@@ -117,7 +117,7 @@ export default function OrderReceipt({ order, businessName = 'Raut Traders', bus
             )}
             {displayPhone && (
               <p className="m-0 mt-0.5 text-[11.5px] text-[#555555]">
-                {t('customerPhone')}: <span className="font-semibold text-[#222222]">{displayPhone}</span>
+                {t('customerPhone')} <span className="font-semibold text-[#222222]">{displayPhone}</span>
               </p>
             )}
           </div>
