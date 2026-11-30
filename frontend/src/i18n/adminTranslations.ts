@@ -119,6 +119,7 @@ const adminEn = {
   latestOrdersSub: 'The latest orders placed',
   viewAll: 'View all',
   noOrdersYet: 'No orders yet.',
+  noSalesInPeriod: 'No sales in this period yet.',
   pickEndDate: 'Now pick the end date',
   daysSelected: '{n} {unit} selected',
 
@@ -528,6 +529,7 @@ const adminHi: AdminDict = {
   latestOrdersSub: 'सबसे नए ऑर्डर',
   viewAll: 'सभी देखें',
   noOrdersYet: 'अभी कोई ऑर्डर नहीं है।',
+  noSalesInPeriod: 'इस अवधि में अभी कोई बिक्री नहीं हुई है।',
   pickEndDate: 'अब अंतिम तारीख चुनें',
   daysSelected: '{n} {unit} चुने गए',
 
@@ -925,6 +927,7 @@ const adminMr: AdminDict = {
   latestOrdersSub: 'शेवटी नोंदवलेल्या ऑर्डर्स',
   viewAll: 'सर्व पहा',
   noOrdersYet: 'अद्याप कोणतीही ऑर्डर नाही.',
+  noSalesInPeriod: 'या कालावधीत अद्याप कोणतीही विक्री नाही.',
   pickEndDate: 'आता शेवटची तारीख निवडा',
   daysSelected: '{n} {unit} निवडले',
 
