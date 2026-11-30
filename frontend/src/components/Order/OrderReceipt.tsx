@@ -6,6 +6,7 @@
  * with @media print handling in index.css.
  */
 
+import { Fragment } from 'react'
 import { formatINR } from '../../lib/format'
 import { DEFAULT_RECEIPT_PHONE } from '../../lib/receiptPdf'
 import type { OrderCustomerInfo, OrderItem } from '../../store/types'
@@ -39,13 +40,52 @@ function fmt(iso: string) {
   })
 }
 
+interface InfoRowItem {
+  label: string
+  value: string
+  bold?: boolean
+  uppercase?: boolean
+  breakAll?: boolean
+}
+
+function InfoRows({ rows }: { rows: InfoRowItem[] }) {
+  return (
+    <div className="grid grid-cols-[max-content_auto_minmax(0,1fr)] items-baseline gap-x-2 gap-y-0.5 text-[12px] leading-relaxed">
+      {rows.map((r) => (
+        <Fragment key={r.label}>
+          <span className="whitespace-nowrap text-[#555555]">{r.label}</span>
+          <span className="text-[#555555]">:</span>
+          <span
+            className={`min-w-0 text-[#222222] ${r.bold ? 'font-bold' : 'font-semibold'} ${
+              r.uppercase ? 'uppercase' : ''
+            } ${r.breakAll ? 'break-all' : 'break-words'}`}
+          >
+            {r.value}
+          </span>
+        </Fragment>
+      ))}
+    </div>
+  )
+}
+
 export default function OrderReceipt({ order, businessName = 'Raut Traders', businessPhone, businessAddress }: Props) {
   const { t } = useLanguage()
   const displayPhone = businessPhone?.trim() || DEFAULT_RECEIPT_PHONE
   const subtotal = order.items.reduce((s, i) => s + i.price * i.qty, 0)
   const totalUnits = order.items.reduce((s, i) => s + i.qty, 0)
   const isPending = order.status === 'pending'
-  const hasCustomer = Boolean(order.customer?.name || order.customer?.shopName || order.customer?.phone || order.customer?.email)
+
+  const billRows: InfoRowItem[] = [
+    ...(order.customer?.name ? [{ label: t('billCustomerName'), value: order.customer.name, bold: true, uppercase: true }] : []),
+    ...(order.customer?.shopName ? [{ label: t('billShopName'), value: order.customer.shopName }] : []),
+    ...(order.customer?.phone ? [{ label: t('billPhoneNo'), value: order.customer.phone }] : []),
+    ...(order.customer?.email ? [{ label: t('customerEmail'), value: order.customer.email, breakAll: true }] : []),
+  ]
+  const invoiceRows: InfoRowItem[] = [
+    { label: t('invoiceNo'), value: order.id, bold: true },
+    { label: t('dateTime'), value: fmt(order.createdAt) },
+    { label: t('status'), value: isPending ? t('awaitingConfirmation') : t('confirmed') },
+  ]
 
   return (
     <div
@@ -88,31 +128,8 @@ export default function OrderReceipt({ order, businessName = 'Raut Traders', bus
             <div className="border-b border-[#777777] bg-[#F2F2F2] px-3 py-1.5 text-[11.5px] font-bold text-[#222222]">
               {t('billTo')}:
             </div>
-            <div className="space-y-0.5 px-3 py-2 text-[12px] leading-relaxed">
-              {hasCustomer ? (
-                <>
-                  {order.customer?.name && (
-                    <p className="m-0 font-bold uppercase text-[#222222]">{order.customer.name}</p>
-                  )}
-                  {order.customer?.shopName && (
-                    <p className="m-0 text-[#555555]">
-                      {t('customerShop')}: <span className="font-semibold text-[#222222]">{order.customer.shopName}</span>
-                    </p>
-                  )}
-                  {order.customer?.phone && (
-                    <p className="m-0 text-[#555555]">
-                      {t('customerPhone')}: <span className="font-semibold text-[#222222]">{order.customer.phone}</span>
-                    </p>
-                  )}
-                  {order.customer?.email && (
-                    <p className="m-0 break-all text-[#555555]">
-                      {t('customerEmail')}: <span className="font-semibold text-[#222222]">{order.customer.email}</span>
-                    </p>
-                  )}
-                </>
-              ) : (
-                <p className="m-0 text-[#555555]">—</p>
-              )}
+            <div className="px-3 py-2 text-[12px] leading-relaxed">
+              {billRows.length > 0 ? <InfoRows rows={billRows} /> : <p className="m-0 text-[#555555]">—</p>}
             </div>
           </div>
 
@@ -120,19 +137,8 @@ export default function OrderReceipt({ order, businessName = 'Raut Traders', bus
             <div className="border-b border-[#777777] bg-[#F2F2F2] px-3 py-1.5 text-[11.5px] font-bold text-[#222222]">
               {t('invoiceDetails')}:
             </div>
-            <div className="space-y-0.5 px-3 py-2 text-[12px] leading-relaxed">
-              <p className="m-0 text-[#555555]">
-                {t('invoiceNo')}: <span className="font-bold text-[#222222]">{order.id}</span>
-              </p>
-              <p className="m-0 text-[#555555]">
-                {t('dateTime')}: <span className="font-semibold text-[#222222]">{fmt(order.createdAt)}</span>
-              </p>
-              <p className="m-0 text-[#555555]">
-                {t('status')}:{' '}
-                <span className="font-semibold text-[#222222]">
-                  {isPending ? t('awaitingConfirmation') : t('confirmed')}
-                </span>
-              </p>
+            <div className="px-3 py-2 text-[12px] leading-relaxed">
+              <InfoRows rows={invoiceRows} />
             </div>
           </div>
         </div>

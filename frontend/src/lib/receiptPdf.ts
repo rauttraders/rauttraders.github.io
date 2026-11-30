@@ -243,7 +243,6 @@ export async function generateReceiptPdfFile(order: ReceiptOrder, biz: PdfBusine
   const billingTop = frameTop + bizHeaderH
   const billingColW = Math.round(frameW / 2)
   const billingSubHdrH = 32
-  const billingMaxW = billingColW - 28
 
   const isPending = order.status === 'pending'
   const fmtDate = new Date(order.createdAt).toLocaleString('en-IN', {
@@ -254,52 +253,45 @@ export async function generateReceiptPdfFile(order: ReceiptOrder, biz: PdfBusine
     minute: '2-digit',
   })
 
-  const leftBillingLines: { text: string; bold: boolean; color: string }[] = []
-  if (order.customer?.name) {
-    mctx.font = `700 16px ${font}`
-    for (const ln of wrapText(mctx, order.customer.name.toUpperCase(), billingMaxW)) {
-      leftBillingLines.push({ text: ln, bold: true, color: TEXT_PRIMARY })
-    }
-  }
-  if (order.customer?.shopName) {
-    mctx.font = `600 15px ${font}`
-    for (const ln of wrapText(mctx, `${tr.customerShop}: ${order.customer.shopName}`, billingMaxW)) {
-      leftBillingLines.push({ text: ln, bold: false, color: TEXT_PRIMARY })
-    }
-  }
-  if (order.customer?.phone) {
-    mctx.font = `600 15px ${font}`
-    for (const ln of wrapText(mctx, `${tr.customerPhone}: ${order.customer.phone}`, billingMaxW)) {
-      leftBillingLines.push({ text: ln, bold: false, color: TEXT_PRIMARY })
-    }
-  }
-  if (order.customer?.email) {
-    mctx.font = `500 14px ${font}`
-    for (const ln of wrapText(mctx, `${tr.customerEmail}: ${order.customer.email}`, billingMaxW)) {
-      leftBillingLines.push({ text: ln, bold: false, color: TEXT_SECONDARY })
-    }
-  }
-  if (!leftBillingLines.length) {
-    leftBillingLines.push({ text: '—', bold: false, color: TEXT_SECONDARY })
+  type AlignedEntry = { label: string; valueLines: string[]; bold?: boolean }
+  const buildAlignedBlock = (
+    pairs: { label: string; value: string; bold?: boolean }[],
+    colLeftX: number,
+    colWidth: number,
+  ) => {
+    mctx.font = `500 15px ${font}`
+    const maxLabelW = pairs.reduce((m, p) => Math.max(m, mctx.measureText(p.label).width), 0)
+    const labelX = colLeftX + 14
+    const colonX = labelX + maxLabelW + 10
+    const valX = colonX + 12
+    const valMaxW = Math.max(70, colLeftX + colWidth - 14 - valX)
+    const entries: AlignedEntry[] = pairs.map((p) => {
+      mctx.font = `${p.bold ? 700 : 600} 15px ${font}`
+      const wrapped = wrapText(mctx, p.value, valMaxW)
+      return { label: p.label, valueLines: wrapped.length ? wrapped : [''], bold: p.bold }
+    })
+    const totalLines = entries.reduce((s, e) => s + e.valueLines.length, 0)
+    return { labelX, colonX, valX, entries, totalLines }
   }
 
-  const rightBillingRaw = [
-    `${tr.invoiceNo}: ${order.id}`,
-    `${tr.dateTime}: ${fmtDate}`,
-    `${tr.status}: ${isPending ? tr.awaitingConfirmation : tr.confirmed}`,
+  const leftPairs: { label: string; value: string; bold?: boolean }[] = [
+    ...(order.customer?.name ? [{ label: tr.billCustomerName, value: order.customer.name.toUpperCase(), bold: true }] : []),
+    ...(order.customer?.shopName ? [{ label: tr.billShopName, value: order.customer.shopName }] : []),
+    ...(order.customer?.phone ? [{ label: tr.billPhoneNo, value: order.customer.phone }] : []),
+    ...(order.customer?.email ? [{ label: tr.customerEmail, value: order.customer.email }] : []),
   ]
-  const rightBillingLines: { label: string; value: string }[] = rightBillingRaw.map((entry) => {
-    const idx = entry.indexOf(':')
-    return { label: entry.slice(0, idx + 1), value: entry.slice(idx + 2) }
-  })
-  mctx.font = `500 15px ${font}`
-  const rightRenderedLines = rightBillingLines.flatMap((pair) =>
-    wrapText(mctx, `${pair.label} ${pair.value}`, billingMaxW),
-  )
+  const rightPairs: { label: string; value: string; bold?: boolean }[] = [
+    { label: tr.invoiceNo, value: order.id, bold: true },
+    { label: tr.dateTime, value: fmtDate },
+    { label: tr.status, value: isPending ? tr.awaitingConfirmation : tr.confirmed },
+  ]
+
+  const leftBlock = buildAlignedBlock(leftPairs, frameX, billingColW)
+  const rightBlock = buildAlignedBlock(rightPairs, frameX + billingColW, frameW - billingColW)
 
   const billingBodyH = Math.max(
-    leftBillingLines.length * 22 + 20,
-    rightRenderedLines.length * 22 + 20,
+    Math.max(1, leftBlock.totalLines) * 22 + 20,
+    Math.max(1, rightBlock.totalLines) * 22 + 20,
     56,
   )
   const firstTableTop = billingTop + billingSubHdrH + billingBodyH
@@ -421,21 +413,31 @@ export async function generateReceiptPdfFile(order: ReceiptOrder, biz: PdfBusine
   ctx.fillText(`${tr.billTo}:`, frameX + 14, billingTop + 21)
   ctx.fillText(`${tr.invoiceDetails}:`, billingMidX + 14, billingTop + 21)
 
-  let leftY = billingTop + billingSubHdrH + 24
-  for (const ln of leftBillingLines) {
-    ctx.fillStyle = ln.color
-    ctx.font = `${ln.bold ? 700 : 500} 15px ${font}`
-    ctx.fillText(ln.text, frameX + 14, leftY)
-    leftY += 22
+  const drawAlignedBlock = (block: typeof leftBlock, startY: number) => {
+    let rowY = startY
+    for (const entry of block.entries) {
+      ctx.fillStyle = TEXT_SECONDARY
+      ctx.font = `500 15px ${font}`
+      ctx.fillText(entry.label, block.labelX, rowY)
+      ctx.fillText(':', block.colonX, rowY)
+      ctx.fillStyle = TEXT_PRIMARY
+      ctx.font = `${entry.bold ? 700 : 600} 15px ${font}`
+      for (const ln of entry.valueLines) {
+        ctx.fillText(ln, block.valX, rowY)
+        rowY += 22
+      }
+    }
   }
 
-  let rightY = billingTop + billingSubHdrH + 24
-  ctx.font = `600 15px ${font}`
-  for (const ln of rightRenderedLines) {
-    ctx.fillStyle = TEXT_PRIMARY
-    ctx.fillText(ln, billingMidX + 14, rightY)
-    rightY += 22
+  const infoStartY = billingTop + billingSubHdrH + 24
+  if (leftBlock.entries.length) {
+    drawAlignedBlock(leftBlock, infoStartY)
+  } else {
+    ctx.fillStyle = TEXT_SECONDARY
+    ctx.font = `500 15px ${font}`
+    ctx.fillText('—', frameX + 14, infoStartY)
   }
+  drawAlignedBlock(rightBlock, infoStartY)
 
   // D. Table Headers (repeated cleanly if items span multiple A4 pages)
   const drawTableHeaderAt = (hy: number) => {
