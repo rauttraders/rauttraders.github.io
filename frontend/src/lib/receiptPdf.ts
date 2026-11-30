@@ -610,14 +610,13 @@ async function renderReceiptPages(
   ctx.textAlign = 'left'
   drawHLine(ctx, summarySplitX, frameX + frameW, row4Y, BORDER)
 
-  // Authorized Signatory block (clean blank space for physical signature on printed/xerox copy)
+  // Authorized Signatory block (clean solid black line for physical signature on printed/xerox copy)
   const signCenterX = summarySplitX + Math.round(rightSumW / 2)
   const signLineHalf = 92
   const signLineY = summaryTop + summaryH - 26
   ctx.save()
-  ctx.strokeStyle = TEXT_SECONDARY
+  ctx.strokeStyle = TEXT_PRIMARY
   ctx.lineWidth = 1.2
-  ctx.setLineDash([5, 4])
   ctx.beginPath()
   ctx.moveTo(signCenterX - signLineHalf, signLineY)
   ctx.lineTo(signCenterX + signLineHalf, signLineY)

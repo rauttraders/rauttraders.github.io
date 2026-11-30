@@ -58,7 +58,6 @@ export default function SettingsPage() {
     if ((hasLat && hasLng) && (Math.abs(b.lat) > 90 || Math.abs(b.lng) > 180)) errs.push('Map latitude / longitude are not valid numbers.')
     if (!(d.about.foundedYear >= 1900 && d.about.foundedYear <= new Date().getFullYear())) errs.push('Founded year is not valid.')
     if (b.instagram?.trim() && !isSafeUrl(b.instagram)) errs.push('Instagram link must start with https:// or http://')
-    if (b.facebook?.trim() && !isSafeUrl(b.facebook)) errs.push('Facebook link must start with https:// or http://')
     if (b.whatsappLink?.trim() && !isSafeUrl(b.whatsappLink)) errs.push('WhatsApp link must start with https:// or http://')
     setErrors(errs)
     if (errs.length) {
@@ -167,14 +166,6 @@ export default function SettingsPage() {
             onChange={(e) => up('business', { instagram: e.target.value })}
           />
           <TextInput
-            label={ta('facebookLabel')}
-            type="url"
-            placeholder="https://facebook.com/yourpage"
-            value={d.business.facebook ?? ''}
-            onChange={(e) => up('business', { facebook: e.target.value })}
-          />
-          <TextInput
-            wrapClass="col-span-2 max-sm:col-span-1"
             label={ta('waLinkOptLabel')}
             type="url"
             placeholder="https://wa.me/91..."

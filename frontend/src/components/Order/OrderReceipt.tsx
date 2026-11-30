@@ -232,7 +232,7 @@ export default function OrderReceipt({ order, businessName = 'Raut Traders', bus
               <span className="text-[14px] tabular-nums">{formatINR(payableTotal)}</span>
             </div>
             <div className="flex flex-1 flex-col items-center justify-end px-3 pb-2 pt-9 text-center">
-              <span className="block w-40 border-t border-dashed border-[#555555]" aria-hidden />
+              <span className="block w-40 border-t border-solid border-[#222222]" aria-hidden />
               <span className="mt-1 text-[11px] font-semibold text-[#555555]">{t('authorizedSign')}</span>
             </div>
           </div>

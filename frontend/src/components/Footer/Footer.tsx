@@ -14,12 +14,6 @@ const InstagramIcon = ({ size = 15, className = '' }: { size?: number; className
   </svg>
 )
 
-const FacebookIcon = ({ size = 15, className = '' }: { size?: number; className?: string }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden>
-    <path d="M18 2h-3a5 5 0 0 0-5 5v3H7v4h3v8h4v-8h3l1-4h-4V7a1 1 0 0 1 1-1h3z" />
-  </svg>
-)
-
 const linkCls = 'text-[14px] text-[#c9c9ce] no-underline transition-colors hover:translate-x-0.5 hover:text-white inline-block'
 const headCls = 'm-0 mb-4 inline-block border-b-2 border-brand pb-1.5 text-[13px] font-bold uppercase tracking-[0.1em] text-white'
 
@@ -63,7 +57,6 @@ export default function Footer() {
   const socialLinks = [
     { label: t('instagramLabel'), Icon: InstagramIcon, href: safeExternal(company.instagram), badgeCls: 'bg-[linear-gradient(45deg,#f09433_0%,#e6683c_25%,#dc2743_50%,#cc2366_75%,#bc1888_100%)] text-white shadow-[0_4px_12px_rgba(220,39,67,0.45)]' },
     { label: t('whatsappLabel'), Icon: MessageCircle, href: safeExternal(company.whatsappLink) || (hasWhatsApp ? whatsappUrl(settings) : ''), badgeCls: 'bg-[#25D366] text-white shadow-[0_4px_12px_rgba(37,211,102,0.42)]' },
-    { label: t('facebookLabel'), Icon: FacebookIcon, href: safeExternal(company.facebook), badgeCls: 'bg-[#1877F2] text-white shadow-[0_4px_12px_rgba(24,119,242,0.45)]' },
   ]
 
   return (
