@@ -91,6 +91,9 @@ function OrderRow({
   const [copied, setCopied] = useState(false)
   const u = units(order)
   const customerLabel = order.customer?.name?.trim() || order.customer?.shopName?.trim()
+  const extraShop = order.customer?.shopName?.trim() && order.customer.shopName.trim() !== customerLabel ? order.customer.shopName.trim() : ''
+  const extraPhone = order.customer?.phone?.trim() ?? ''
+  const extraEmail = order.customer?.email?.trim() ?? ''
 
   const copy = async () => {
     try {
@@ -150,13 +153,11 @@ function OrderRow({
 
       {open && (
         <div className="border-t border-[#ececf0] px-4 pb-4 pt-3 dark:border-[#45464c]">
-          <p className="m-0 mb-2 text-xs text-muted">{full(order.createdAt)}</p>
-          {(order.customer?.name || order.customer?.shopName || order.customer?.phone || order.customer?.email) && (
+          {(extraShop || extraPhone || extraEmail) && (
             <div className="mb-3 flex flex-wrap gap-x-5 gap-y-1 rounded-lg bg-[#fafafa] px-3 py-2 text-xs dark:bg-[#2a2b30]">
-              {order.customer?.name && <span><span className="text-muted">{ta('lblName')}: </span><strong className="text-ink">{order.customer.name}</strong></span>}
-              {order.customer?.shopName && <span><span className="text-muted">{ta('lblShop')}: </span><strong className="text-ink">{order.customer.shopName}</strong></span>}
-              {order.customer?.phone && <span><span className="text-muted">{ta('lblPhone')}: </span><strong className="text-ink">{order.customer.phone}</strong></span>}
-              {order.customer?.email && <span><span className="text-muted">{ta('lblEmail')}: </span><strong className="text-ink">{order.customer.email}</strong></span>}
+              {extraShop && <span><span className="text-muted">{ta('lblShop')}: </span><strong className="text-ink">{extraShop}</strong></span>}
+              {extraPhone && <span><span className="text-muted">{ta('lblPhone')}: </span><strong className="text-ink">{extraPhone}</strong></span>}
+              {extraEmail && <span><span className="text-muted">{ta('lblEmail')}: </span><strong className="text-ink">{extraEmail}</strong></span>}
             </div>
           )}
           <div className="overflow-x-auto">

@@ -226,11 +226,9 @@ export default function AdminLayout() {
               <Avatar photo={profile.photo} name={profile.name || username} size={28} />
               <span className="min-w-0 leading-tight">
                 <span className="block max-w-[110px] truncate text-[12px] font-bold text-ink sm:max-w-[150px] md:max-w-[180px] max-sm:text-[11.5px]">{profile.name || username}</span>
-                {(username || profile.email) && (
+                {username && (
                   <span className="block max-w-[110px] truncate text-[10.5px] text-muted sm:max-w-[150px] md:max-w-[180px] max-sm:text-[10px]">
-                    {username ? `@${username}` : ''}
-                    {username && profile.email ? ' · ' : ''}
-                    {profile.email || ''}
+                    @{username}
                   </span>
                 )}
               </span>
