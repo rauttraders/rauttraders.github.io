@@ -212,8 +212,25 @@ function buildMultiPageA4Pdf(pages: PageImage[]): Uint8Array {
 /** Fallback shop contact number shown on receipts when Admin Site Settings phone is blank. */
 export const DEFAULT_RECEIPT_PHONE = '8485020576'
 
-/** Generates a multi-page A4 PDF matching the formal invoice layout in OrderReceipt. */
-export async function generateReceiptPdfFile(order: ReceiptOrder, biz: PdfBusiness, lang: Lang = 'en'): Promise<File> {
+/** Triggers a browser download for a generated PDF File. */
+export function downloadPdfFile(file: File): void {
+  const url = URL.createObjectURL(file)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = file.name
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 5000)
+}
+
+/** Renders one receipt onto one or more A4 JPEG page slices. */
+async function renderReceiptPages(
+  order: ReceiptOrder,
+  biz: PdfBusiness,
+  lang: Lang = 'en',
+  preloadedLogo?: HTMLImageElement | null,
+): Promise<PageImage[]> {
   const tr = TRANSLATIONS[lang] ?? TRANSLATIONS.en
   const businessName = biz.businessName?.trim() || 'Raut Traders'
   const displayPhone = biz.businessPhone?.trim() || DEFAULT_RECEIPT_PHONE
@@ -227,7 +244,7 @@ export async function generateReceiptPdfFile(order: ReceiptOrder, biz: PdfBusine
   const measureCanvas = document.createElement('canvas')
   const mctx = measureCanvas.getContext('2d')!
 
-  const logo = await loadImage(logoUrl)
+  const logo = preloadedLogo === undefined ? await loadImage(logoUrl) : preloadedLogo
   const logoH = 72
   const logoW = logo ? Math.round((logo.width / logo.height) * logoH) : 0
   const bizTextX = logo ? frameX + 18 + logoW + 18 : frameX + 18
@@ -629,7 +646,32 @@ export async function generateReceiptPdfFile(order: ReceiptOrder, biz: PdfBusine
     })
   }
 
+  return pages
+}
+
+/** Generates a multi-page A4 PDF matching the formal invoice layout in OrderReceipt. */
+export async function generateReceiptPdfFile(order: ReceiptOrder, biz: PdfBusiness, lang: Lang = 'en'): Promise<File> {
+  const pages = await renderReceiptPages(order, biz, lang)
   const pdfBytes = buildMultiPageA4Pdf(pages)
   const blob = new Blob([pdfBytes.buffer as ArrayBuffer], { type: 'application/pdf' })
   return new File([blob], `Receipt-${order.id}.pdf`, { type: 'application/pdf' })
+}
+
+/** Combines multiple selected receipts into one PDF, starting every receipt on a new A4 page. */
+export async function generateCombinedReceiptsPdfFile(
+  orders: ReceiptOrder[],
+  biz: PdfBusiness,
+  lang: Lang = 'en',
+): Promise<File> {
+  if (orders.length === 1) return generateReceiptPdfFile(orders[0], biz, lang)
+  const logo = await loadImage(logoUrl)
+  const allPages: PageImage[] = []
+  for (const order of orders) {
+    const pages = await renderReceiptPages(order, biz, lang, logo)
+    allPages.push(...pages)
+  }
+  const pdfBytes = buildMultiPageA4Pdf(allPages)
+  const blob = new Blob([pdfBytes.buffer as ArrayBuffer], { type: 'application/pdf' })
+  const stamp = new Date().toISOString().slice(0, 10)
+  return new File([blob], `Receipts-${orders.length}-orders-${stamp}.pdf`, { type: 'application/pdf' })
 }
