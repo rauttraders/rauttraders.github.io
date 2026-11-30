@@ -1,6 +1,7 @@
-import { ChevronDown, Languages, Moon, Palette, Sun, UserRound } from 'lucide-react'
+import { Languages, Moon, Palette, Sun, UserRound } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
-import { languages, useLanguage } from '../../hooks/useLanguage'
+import { useLanguage } from '../../hooks/useLanguage'
+import LanguageDropdown from '../ui/LanguageDropdown'
 
 export interface ProfileMenuProps {
   theme: 'light' | 'dark'
@@ -48,27 +49,19 @@ export default function ProfileMenu({ theme, onThemeChange, language, onLanguage
       {open && (
         <div
           id={panelId}
-          className="absolute right-0 top-full z-[1100] mt-3 w-[236px] max-w-[calc(100vw-24px)] overflow-hidden rounded-xl border border-[#ececf0] bg-white shadow-[0_10px_28px_rgba(0,0,0,0.16)] dark:border-[#45464c] dark:bg-[#3a3b41]"
+          className="absolute right-0 top-full z-[1100] mt-3 w-[236px] max-w-[calc(100vw-24px)] overflow-visible rounded-xl border border-[#ececf0] bg-white shadow-[0_10px_28px_rgba(0,0,0,0.16)] dark:border-[#45464c] dark:bg-[#3a3b41]"
         >
-          <div className="border-t border-[#ececf0] px-3 py-2.5 dark:border-[#45464c]">
+          <div className="px-3 py-2.5">
             <p className="m-0 mb-1.5 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.1em] text-muted">
               <Languages size={12} className="text-brand" aria-hidden /> {t('language')}
             </p>
-            <div className="relative">
-              <select
-                aria-label={t('language')}
-                value={language || 'en'}
-                onChange={(e) => onLanguageChange(e.target.value)}
-                className="h-8 w-full cursor-pointer appearance-none rounded-lg border border-[#e3e3e8] bg-white pl-2.5 pr-7 text-[12.5px] font-semibold text-ink outline-none transition-colors hover:border-brand/60 focus:border-brand dark:border-[#55565d] dark:bg-[#2b2c30]"
-              >
-                {languages.map((l) => (
-                  <option key={l.code} value={l.code}>
-                    {l.label}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown size={14} aria-hidden className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-muted" />
-            </div>
+            <LanguageDropdown
+              value={language}
+              onChange={onLanguageChange}
+              label={t('language')}
+              compact
+              fullWidth
+            />
           </div>
 
           <div className="flex items-center gap-2 border-t border-[#ececf0] px-3 py-2.5 dark:border-[#45464c]">

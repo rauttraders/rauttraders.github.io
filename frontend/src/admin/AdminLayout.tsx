@@ -242,7 +242,7 @@ export default function AdminLayout() {
                   role="menu"
                   aria-label="Account"
                   style={{ position: 'fixed', top: menu.pos.top, bottom: menu.pos.bottom, right: Math.max(12, menu.pos.right) }}
-                  className="z-[300] w-[260px] max-w-[calc(100vw-24px)] overflow-hidden rounded-2xl border border-[#e3e3e8] bg-white shadow-[0_16px_40px_rgba(0,0,0,0.18)] dark:border-[#55565d] dark:bg-[#34353a]"
+                  className="z-[300] w-[260px] max-w-[calc(100vw-24px)] overflow-visible rounded-2xl border border-[#e3e3e8] bg-white shadow-[0_16px_40px_rgba(0,0,0,0.18)] dark:border-[#55565d] dark:bg-[#34353a]"
                 >
                   <div className="flex items-center gap-3 border-b border-[#ececf0] px-4 py-3.5 dark:border-[#45464c]">
                     <Avatar photo={profile.photo} name={profile.name || username} size={36} />
