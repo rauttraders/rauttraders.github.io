@@ -38,6 +38,7 @@ import { MAX_PRICE } from '../../lib/validation'
 import { useStore } from '../../store/StoreContext'
 import type { Order, OrderCustomerInfo, Product } from '../../store/types'
 import { btnDanger, btnPrimary, btnSoft, Card } from '../ui/Card'
+import ShopSelect from '../ui/ShopSelect'
 import Select from '../ui/Select'
 
 const DRAFT_KEY = 'rt-admin-order-cart'
@@ -114,6 +115,7 @@ export default function CreateOrderPage() {
 
   const [showCustomer, setShowCustomer] = useState(true)
   const [custName, setCustName] = useState('')
+  const [custShopId, setCustShopId] = useState('')
   const [custShopName, setCustShopName] = useState('')
   const [custPhone, setCustPhone] = useState('')
   const [custEmail, setCustEmail] = useState('')
@@ -295,10 +297,12 @@ export default function CreateOrderPage() {
           r.overridden ? { id: r.product.id, qty: r.qty, price: r.effectivePrice } : { id: r.product.id, qty: r.qty },
         ),
         customer,
+        ...(custShopId ? { shopId: custShopId } : {}),
       })
       setPlacedOrder(created)
       setCart(emptyDraft())
       setCustName('')
+      setCustShopId('')
       setCustShopName('')
       setCustPhone('')
       setCustEmail('')
@@ -622,7 +626,14 @@ export default function CreateOrderPage() {
                 {showCustomer && (
                   <div className="mt-2.5 flex flex-col gap-2">
                     <input value={custName} onChange={(e) => setCustName(e.target.value)} placeholder={ta('custNameOpt')} className={inputCls} />
-                    <input value={custShopName} onChange={(e) => setCustShopName(e.target.value)} placeholder={ta('custShopOpt')} className={inputCls} />
+                    <ShopSelect
+                      value={custShopId}
+                      onChange={(shop) => {
+                        setCustShopId(shop?.id ?? '')
+                        setCustShopName(shop?.name ?? '')
+                      }}
+                      ariaLabel={ta('shopNameLabel')}
+                    />
                     <div>
                       <input
                         value={custPhone}

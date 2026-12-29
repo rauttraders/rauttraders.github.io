@@ -1,61 +1,91 @@
-import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react'
+import { CalendarDays, Check, ChevronDown, X } from 'lucide-react'
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useAdminI18n } from '../../i18n/adminTranslations'
-import { rangeDays, sod } from '../analytics'
+import { dayKey, lastNDays, rangeDays, sod } from '../analytics'
 import type { Range } from '../analytics'
+import { btnPrimary, btnSoft } from './Card'
 import { usePopover } from './usePopover'
 
-const same = (a: Date, b: Date) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
-const fmt = (d: Date, year = false) => d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', ...(year ? { year: 'numeric' } : {}) })
-const monthStart = (d: Date) => new Date(d.getFullYear(), d.getMonth(), 1)
+const same = (a: Date, b: Date) =>
+  a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
+
+const fmt = (d: Date, year = false) =>
+  d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', ...(year ? { year: 'numeric' } : {}) })
+
+const parseLocalDate = (s: string): Date | null => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s)
+  if (!m) return null
+  const y = Number(m[1])
+  const mo = Number(m[2])
+  const d = Number(m[3])
+  const dt = new Date(y, mo - 1, d)
+  if (dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d) return null
+  return sod(dt)
+}
 
 interface Props {
   value: Range
   onChange: (r: Range) => void
 }
 
-/** Overall calendar date-range picker: click a start day, then an end day. */
+/** Explicit From / To date-range picker with quick presets (no click-and-drag calendar). */
 export default function DateRangePicker({ value, onChange }: Props) {
   const { open, setOpen, anchor, pop, pos } = usePopover<HTMLButtonElement>()
   const { ta } = useAdminI18n()
-  const [view, setView] = useState(() => monthStart(value.to))
-  const [start, setStart] = useState<Date | null>(null)
-  const [hover, setHover] = useState<Date | null>(null)
+  const [fromStr, setFromStr] = useState(() => dayKey(value.from))
+  const [toStr, setToStr] = useState(() => dayKey(value.to))
+
   const today = sod(new Date())
-  const pickedDays = rangeDays(value)
+  const todayKey = dayKey(today)
+  const monthBegin = new Date(today.getFullYear(), today.getMonth(), 1)
 
   const label = same(value.from, value.to) ? fmt(value.from, true) : `${fmt(value.from)} – ${fmt(value.to, true)}`
 
   const toggle = () => {
     if (!open) {
-      setView(monthStart(value.to))
-      setStart(null)
-      setHover(null)
+      setFromStr(dayKey(value.from))
+      setToStr(dayKey(value.to))
     }
     setOpen((o) => !o)
   }
 
-  const pick = (d: Date) => {
-    if (!start) return setStart(d)
-    const [from, to] = d < start ? [d, start] : [start, d]
-    onChange({ from, to })
-    setStart(null)
+  const fromDate = parseLocalDate(fromStr)
+  const toDate = parseLocalDate(toStr)
+  const isFuture = (fromDate !== null && fromDate > today) || (toDate !== null && toDate > today)
+  const isInverted = fromDate !== null && toDate !== null && fromDate > toDate
+  const isValid = fromDate !== null && toDate !== null && !isFuture && !isInverted
+  const draftDays = isValid ? rangeDays({ from: fromDate, to: toDate }) : null
+
+  const applyRange = (r: Range) => {
+    onChange(r)
+    setFromStr(dayKey(r.from))
+    setToStr(dayKey(r.to))
     setOpen(false)
   }
 
-  // Preview range while choosing the end day.
-  const shown: Range = start ? (hover && hover < start ? { from: hover, to: start } : { from: start, to: hover && hover >= start ? hover : start }) : value
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!isValid || !fromDate || !toDate) return
+    applyRange({ from: fromDate, to: toDate })
+  }
 
-  const first = monthStart(view)
-  const lead = (first.getDay() + 6) % 7 // Monday-first
-  const cells = Array.from({ length: 42 }, (_, i) => new Date(first.getFullYear(), first.getMonth(), 1 - lead + i))
-  const canNext = monthStart(new Date(view.getFullYear(), view.getMonth() + 1, 1)) <= today
+  const presets: { label: string; range: Range }[] = [
+    { label: ta('rangeToday'), range: { from: today, to: today } },
+    { label: ta('range7'), range: lastNDays(7) },
+    { label: ta('range30'), range: lastNDays(30) },
+    { label: ta('rangeThisMonth'), range: { from: monthBegin, to: today } },
+  ]
+
+  const isPresetActive = (r: Range) => same(value.from, r.from) && same(value.to, r.to)
 
   const narrow = typeof window !== 'undefined' && window.innerWidth < 640
   const popStyle: React.CSSProperties = narrow
     ? { position: 'fixed', top: pos.top, bottom: pos.bottom, left: 12, right: 12, maxHeight: pos.maxHeight }
     : { position: 'fixed', top: pos.top, bottom: pos.bottom, right: Math.max(12, pos.right), maxHeight: pos.maxHeight }
+
+  const dateInputCls =
+    'h-10 w-full rounded-xl border border-line bg-white px-3 text-[13.5px] font-semibold text-ink outline-none transition-all focus:border-brand focus:shadow-[0_0_0_3px_rgba(239,83,80,0.15)] dark:border-[#55565d] dark:bg-[#2b2c30] dark:[color-scheme:dark]'
 
   return (
     <div className="inline-block">
@@ -65,7 +95,9 @@ export default function DateRangePicker({ value, onChange }: Props) {
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={toggle}
-        className={`flex h-10 cursor-pointer items-center gap-2.5 rounded-full border bg-white pl-4 pr-3.5 text-[13px] font-semibold text-ink shadow-sm outline-none transition-all dark:bg-[#34353a] ${open ? 'border-brand shadow-[0_0_0_3px_rgba(239,83,80,0.15)]' : 'border-transparent hover:border-brand/50'}`}
+        className={`flex h-10 cursor-pointer items-center gap-2.5 rounded-full border bg-white pl-4 pr-3.5 text-[13px] font-semibold text-ink shadow-sm outline-none transition-all dark:bg-[#34353a] ${
+          open ? 'border-brand shadow-[0_0_0_3px_rgba(239,83,80,0.15)]' : 'border-transparent hover:border-brand/50'
+        }`}
       >
         <CalendarDays size={16} aria-hidden className="text-brand" />
         {label}
@@ -74,48 +106,90 @@ export default function DateRangePicker({ value, onChange }: Props) {
 
       {open &&
         createPortal(
-          <div ref={pop} role="dialog" aria-label="Choose date range" style={popStyle} className="z-[300] flex overflow-y-auto rounded-2xl border border-[#e3e3e8] bg-white shadow-[0_16px_40px_rgba(0,0,0,0.18)] dark:border-[#55565d] dark:bg-[#34353a] max-sm:flex-col">
-            <div className="w-[300px] p-4 max-sm:w-full">
-              <div className="mb-3 flex items-center justify-between">
-                <button type="button" aria-label="Previous month" onClick={() => setView(new Date(view.getFullYear(), view.getMonth() - 1, 1))} className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-ink hover:bg-brand/10 hover:text-brand"><ChevronLeft size={17} aria-hidden /></button>
-                <span className="text-[14px] font-extrabold text-ink">{view.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })}</span>
-                <button type="button" aria-label="Next month" disabled={!canNext} onClick={() => setView(new Date(view.getFullYear(), view.getMonth() + 1, 1))} className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-ink hover:bg-brand/10 hover:text-brand disabled:cursor-not-allowed disabled:opacity-30"><ChevronRight size={17} aria-hidden /></button>
-              </div>
-              <div className="grid grid-cols-7 text-center">
-                {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d, i) => <span key={i} className="pb-1.5 text-[11px] font-bold text-muted">{d}</span>)}
-                {cells.map((d) => {
-                  const outside = d.getMonth() !== view.getMonth()
-                  const future = d > today
-                  const isFrom = same(d, shown.from)
-                  const isTo = same(d, shown.to)
-                  const inside = d >= shown.from && d <= shown.to
-                  const edge = isFrom || isTo
+          <div
+            ref={pop}
+            role="dialog"
+            aria-label="Choose date range"
+            style={popStyle}
+            className="z-[300] overflow-y-auto rounded-2xl border border-[#e3e3e8] bg-white shadow-[0_16px_40px_rgba(0,0,0,0.18)] dark:border-[#55565d] dark:bg-[#34353a]"
+          >
+            <form onSubmit={submit} className="w-[332px] p-4 max-sm:w-full">
+              {/* Quick presets */}
+              <div className="grid grid-cols-2 gap-1.5">
+                {presets.map((p) => {
+                  const active = isPresetActive(p.range)
                   return (
                     <button
-                      key={d.getTime()}
+                      key={p.label}
                       type="button"
-                      disabled={future}
-                      onClick={() => pick(d)}
-                      onMouseEnter={() => setHover(d)}
-                      aria-label={d.toDateString()}
-                      aria-pressed={edge}
-                      className={`h-9 cursor-pointer border-0 text-[13px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-25 ${
-                        edge ? 'bg-brand text-white' : inside ? 'bg-brand/10 text-brand dark:bg-brand/20' : 'bg-transparent text-ink hover:bg-black/5 dark:hover:bg-white/10'
-                      } ${outside && !edge ? 'opacity-35' : ''} ${isFrom || !inside ? 'rounded-l-full' : ''} ${isTo || !inside ? 'rounded-r-full' : ''} ${same(d, today) && !edge ? 'ring-1 ring-inset ring-brand/60' : ''}`}
+                      onClick={() => applyRange(p.range)}
+                      className={`h-8 cursor-pointer rounded-full border px-3 text-[12px] font-semibold transition-colors ${
+                        active
+                          ? 'border-brand bg-brand/10 text-brand dark:bg-brand/20'
+                          : 'border-line bg-transparent text-ink hover:border-brand/50 hover:text-brand dark:border-[#55565d]'
+                      }`}
                     >
-                      {d.getDate()}
+                      {p.label}
                     </button>
                   )
                 })}
               </div>
-              <p className="mb-0 mt-3 text-center text-[12px] text-muted">
-                {start ? ta('pickEndDate') : ta('daysSelected', { n: pickedDays, unit: pickedDays === 1 ? ta('dayWord') : ta('daysWord') })}
-              </p>
-            </div>
+
+              {/* Explicit From / To date inputs */}
+              <div className="mt-4 grid gap-3 border-t border-[#ececf0] pt-4 dark:border-[#45464c]">
+                <label className="block">
+                  <span className="mb-1 block text-[12px] font-semibold text-muted">{ta('fromDateLabel')}</span>
+                  <input
+                    type="date"
+                    value={fromStr}
+                    max={toStr && toStr <= todayKey ? toStr : todayKey}
+                    onChange={(e) => setFromStr(e.target.value)}
+                    className={dateInputCls}
+                    required
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-[12px] font-semibold text-muted">{ta('toDateLabel')}</span>
+                  <input
+                    type="date"
+                    value={toStr}
+                    min={fromStr || undefined}
+                    max={todayKey}
+                    onChange={(e) => setToStr(e.target.value)}
+                    className={dateInputCls}
+                    required
+                  />
+                </label>
+              </div>
+
+              {/* Summary or validation error */}
+              {isFuture ? (
+                <p role="alert" className="mb-0 mt-3 text-[12px] font-semibold text-[#c62f2c]">
+                  {ta('futureDateError')}
+                </p>
+              ) : isInverted ? (
+                <p role="alert" className="mb-0 mt-3 text-[12px] font-semibold text-[#c62f2c]">
+                  {ta('invalidDateRange')}
+                </p>
+              ) : draftDays !== null ? (
+                <p className="mb-0 mt-3 text-center text-[12px] font-semibold text-muted">
+                  {ta('daysSelected', { n: draftDays, unit: draftDays === 1 ? ta('dayWord') : ta('daysWord') })}
+                </p>
+              ) : null}
+
+              {/* Actions (label | icon) */}
+              <div className="mt-4 flex items-center gap-2 border-t border-[#ececf0] pt-3 dark:border-[#45464c]">
+                <button type="button" onClick={() => setOpen(false)} className={`${btnSoft} !h-9 flex-1 !px-3 !text-[12.5px]`}>
+                  {ta('cancel')} <span aria-hidden className="h-3.5 w-px shrink-0 bg-current opacity-30" /> <X size={14} aria-hidden />
+                </button>
+                <button type="submit" disabled={!isValid} className={`${btnPrimary} !h-9 flex-1 !px-3 !text-[12.5px]`}>
+                  {ta('applyDateRange')} <span aria-hidden className="h-3.5 w-px shrink-0 bg-white/40" /> <Check size={14} aria-hidden />
+                </button>
+              </div>
+            </form>
           </div>,
           document.body,
         )}
     </div>
   )
 }
-

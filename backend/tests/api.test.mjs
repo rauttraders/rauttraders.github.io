@@ -336,3 +336,248 @@ section('Admin Create Order: per-order price adjustment (isolated from catalogue
 
   for (const id of createdIds) await owner.del(`/api/admin/orders/${id}`)
 }
+
+section('Shop Classification: CRUD, auto-classify new orders, Move existing bills safely')
+{
+  const shopOwner = new Client('198.51.100.201')
+  shopOwner.token = owner.token
+  const shopAnon = new Client('198.51.100.202')
+  check('GET /api/admin/shops requires admin (401)', (await shopAnon.get('/api/admin/shops')).status === 401)
+  check('POST /api/admin/shops requires admin (401)', (await shopAnon.post('/api/admin/shops', { name: 'Hack' })).status === 401)
+
+  // 1. Create shops + duplicate guard
+  const s1Res = await shopOwner.post('/api/admin/shops', { name: 'Balaji Kirana Store' })
+  check('create shop returns 201 with 0 orders', s1Res.status === 201 && s1Res.data.name === 'Balaji Kirana Store' && s1Res.data.orderCount === 0 && s1Res.data.lastOrderAt === null, JSON.stringify(s1Res.data))
+  const s1 = s1Res.data.id
+
+  const dupRes = await shopOwner.post('/api/admin/shops', { name: 'balaji kirana store' })
+  check('duplicate shop name (case-insensitive) refused (409)', dupRes.status === 409)
+
+  const s2Res = await shopOwner.post('/api/admin/shops', { name: 'Om General Stores' })
+  check('create second shop returns 201', s2Res.status === 201, JSON.stringify(s2Res.data))
+  const s2 = s2Res.data.id
+
+  // 2. Rename shop
+  const renRes = await shopOwner.put(`/api/admin/shops/${s2}`, { name: 'Om Super Mart' })
+  check('rename shop succeeds', renRes.status === 200 && renRes.data.name === 'Om Super Mart', JSON.stringify(renRes.data))
+
+  // 3. New admin order auto-classified with shopId
+  const autoOrd = await shopOwner.post('/api/admin/orders', {
+    items: [{ id: 'p1', qty: 2 }],
+    customer: { name: 'Rajesh', shopName: 'Balaji Kirana Store', phone: '9876543210' },
+    shopId: s1,
+  })
+  check('admin order auto-classified with shopId', autoOrd.status === 201 && autoOrd.data.shopId === s1, JSON.stringify(autoOrd.data))
+  const ordAutoId = autoOrd.data.id
+
+  // Reject unknown shopId
+  check('admin order rejects unknown shopId (400)', (await shopOwner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1 }], shopId: 'no-such-shop' })).status === 400)
+
+  // 4. Existing/public order stays unclassified (shopId absent)
+  const pubOrd = await shopAnon.post('/api/orders', {
+    items: [{ id: 'p1', qty: 3 }],
+    customer: { name: 'Walk-in Buyer', shopName: 'Legacy Corner', phone: '9123456789' },
+  })
+  check('public order succeeds normally', pubOrd.status === 201, JSON.stringify(pubOrd.data))
+  const ordPubId = pubOrd.data.id
+  const beforeMove = (await shopOwner.get('/api/admin/orders')).data.find((o) => o.id === ordPubId)
+  check('public order starts unclassified (no shopId)', beforeMove && beforeMove.shopId === undefined, JSON.stringify(beforeMove))
+
+  // 5. Move existing bill updates ONLY shop_id — original customer/items/total/createdAt stay untouched
+  const mvRes = await shopOwner.patch(`/api/admin/orders/${ordPubId}/shop`, { shopId: s1 })
+  check('Move order to shop returns 200', mvRes.status === 200 && mvRes.data.shopId === s1, JSON.stringify(mvRes.data))
+  const afterMove = (await shopOwner.get('/api/admin/orders')).data.find((o) => o.id === ordPubId)
+  check('Move set shopId', afterMove?.shopId === s1)
+  check('Move preserved original customer details', JSON.stringify(afterMove?.customer) === JSON.stringify(beforeMove?.customer))
+  check('Move preserved original items', JSON.stringify(afterMove?.items) === JSON.stringify(beforeMove?.items))
+  check('Move preserved original total and createdAt', afterMove?.total === beforeMove?.total && afterMove?.createdAt === beforeMove?.createdAt)
+
+  // 6. Shop aggregates reflect both orders
+  const shopsList = (await shopOwner.get('/api/admin/shops')).data
+  const bAgg = shopsList.find((x) => x.id === s1)
+  check('shop aggregate counts 2 orders and has lastOrderAt', bAgg?.orderCount === 2 && !!bAgg?.lastOrderAt && bAgg?.totalRevenue === autoOrd.data.total + beforeMove.total, JSON.stringify(bAgg))
+
+  // 7. Delete guard prevents deleting shop with assigned orders
+  check('cannot delete shop with assigned orders (409)', (await shopOwner.del(`/api/admin/shops/${s1}`)).status === 409)
+
+  // 8. Move order to second shop, verify unassign back to null
+  check('Move order to second shop works', (await shopOwner.patch(`/api/admin/orders/${ordPubId}/shop`, { shopId: s2 })).status === 200)
+  check('Move order back to unassigned (null) works', (await shopOwner.patch(`/api/admin/orders/${ordPubId}/shop`, { shopId: null })).status === 200)
+  const unassigned = (await shopOwner.get('/api/admin/orders')).data.find((o) => o.id === ordPubId)
+  check('unassigned order has no shopId', unassigned && unassigned.shopId === undefined)
+
+  // 8b. Bulk move multiple orders at once
+  const bulkMv = await shopOwner.patch('/api/admin/orders/move', { ids: [ordAutoId, ordPubId], shopId: s2 })
+  check('bulk Move updates 2 orders', bulkMv.status === 200 && bulkMv.data.moved === 2 && bulkMv.data.shopId === s2, JSON.stringify(bulkMv.data))
+  const afterBulk = (await shopOwner.get('/api/admin/orders')).data
+  const bPub = afterBulk.find((o) => o.id === ordPubId)
+  check('bulk Move preserved original customer & items', bPub?.shopId === s2 && JSON.stringify(bPub?.customer) === JSON.stringify(beforeMove?.customer) && JSON.stringify(bPub?.items) === JSON.stringify(beforeMove?.items))
+  // Move back to s1 so backup test below stays valid
+  check('bulk Move back to s1 works', (await shopOwner.patch('/api/admin/orders/move', { ids: [ordAutoId, ordPubId], shopId: s1 })).status === 200)
+
+  // 9. Backup/restore preserves shops and order shopId
+  const bk = (await shopOwner.get('/api/admin/backup')).data
+  check('backup includes shops array and order shopId', Array.isArray(bk.shops) && bk.shops.some((x) => x.id === s1) && bk.orders.find((o) => o.id === ordAutoId)?.shopId === s1)
+  check('restore succeeds with shops', (await shopOwner.post('/api/admin/restore', bk)).status === 200)
+  const afterRestore = (await shopOwner.get('/api/admin/orders')).data.find((o) => o.id === ordAutoId)
+  check('restore preserved order shopId', afterRestore?.shopId === s1)
+
+  // 10. Clean up test orders and empty shops
+  await shopOwner.del(`/api/admin/orders/${ordAutoId}`)
+  await shopOwner.del(`/api/admin/orders/${ordPubId}`)
+  check('delete empty shop s1 succeeds', (await shopOwner.del(`/api/admin/shops/${s1}`)).status === 200)
+  check('delete empty shop s2 succeeds', (await shopOwner.del(`/api/admin/shops/${s2}`)).status === 200)
+}
+
+section('Shop Total Accuracy: exact counts, totals, rounding, moves, deletes & invariants')
+{
+  const accOwner = new Client('198.51.100.203')
+  accOwner.token = owner.token
+  const accAnon = new Client('198.51.100.204')
+  const orderIds = []
+  const shopIds = []
+  const trackOrder = (r) => { if (r.status === 201 && r.data?.id) orderIds.push(r.data.id); return r }
+  const trackShop = (r) => { if (r.status === 201 && r.data?.id) shopIds.push(r.data.id); return r }
+  const getShops = async () => (await accOwner.get('/api/admin/shops')).data
+  const getShop = async (id) => (await getShops()).find((x) => x.id === id)
+  const sleep = (ms) => new Promise((res) => setTimeout(res, ms))
+
+  // Frontend ShopsPage.tsx shopStats mirror (must match SQLite listShops identically)
+  const computeFrontendStats = (shopsList, ordersList) => {
+    const names = new Map(shopsList.map((s) => [s.id, s.name]))
+    const map = new Map()
+    let unassignedCount = 0
+    let unassignedRevenue = 0
+    for (const o of ordersList) {
+      if (o.shopId && names.has(o.shopId)) {
+        const cur = map.get(o.shopId) ?? { count: 0, lastAt: null, revenue: 0 }
+        cur.count++
+        cur.revenue += o.total
+        if (!cur.lastAt || o.createdAt > cur.lastAt) cur.lastAt = o.createdAt
+        map.set(o.shopId, cur)
+      } else {
+        unassignedCount++
+        unassignedRevenue += o.total
+      }
+    }
+    return { map, unassignedCount, unassignedRevenue }
+  }
+
+  const assertParity = async (label) => {
+    const [shopsList, ordersList] = await Promise.all([getShops(), accOwner.get('/api/admin/orders').then((r) => r.data)])
+    const fe = computeFrontendStats(shopsList, ordersList)
+    let allShopRev = 0
+    let allShopCnt = 0
+    for (const s of shopsList) {
+      allShopRev += s.totalRevenue
+      allShopCnt += s.orderCount
+      const f = fe.map.get(s.id) ?? { count: 0, lastAt: null, revenue: 0 }
+      check(
+        `${label}: parity ${s.name} (cnt=${s.orderCount}, rev=${s.totalRevenue})`,
+        s.orderCount === f.count && s.totalRevenue === f.revenue && s.lastOrderAt === f.lastAt,
+        `SQL=${JSON.stringify({ c: s.orderCount, r: s.totalRevenue, l: s.lastOrderAt })} FE=${JSON.stringify(f)}`,
+      )
+    }
+    const ledgerTotal = ordersList.reduce((sum, o) => sum + o.total, 0)
+    check(
+      `${label}: grand revenue invariant (${allShopRev} + ${fe.unassignedRevenue} === ${ledgerTotal})`,
+      allShopRev + fe.unassignedRevenue === ledgerTotal && allShopCnt + fe.unassignedCount === ordersList.length,
+    )
+  }
+
+  const sA = trackShop(await accOwner.post('/api/admin/shops', { name: 'Alpha Kirana' })).data.id
+  const sB = trackShop(await accOwner.post('/api/admin/shops', { name: 'Beta Mart' })).data.id
+  const sEmpty = trackShop(await accOwner.post('/api/admin/shops', { name: 'Gamma Empty' })).data.id
+
+  // 1. Empty shop starts strictly at 0 / null / 0
+  let g = await getShop(sEmpty)
+  check('empty shop total is 0, count 0, lastOrderAt null', g.orderCount === 0 && g.totalRevenue === 0 && g.lastOrderAt === null, JSON.stringify(g))
+
+  // 2. Multi-line order must NOT double-count order total (p1×2=60 + p3×3=120 => ₹180, count=1)
+  const oMulti = trackOrder(await accOwner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 2 }, { id: 'p3', qty: 3 }], shopId: sA }))
+  check('multi-line order total is ₹180', oMulti.data.total === 180)
+  let a = await getShop(sA)
+  check('multi-line order counts ONCE (count=1, total=₹180)', a.orderCount === 1 && a.totalRevenue === 180, JSON.stringify(a))
+
+  // 3. Adjusted unit price order (p1 default ₹30 -> ₹50 × 2 = ₹100; shop total MUST be 180+100=280, not 180+60=240)
+  await sleep(15)
+  const oAdj = trackOrder(await accOwner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 2, price: 50 }], shopId: sA }))
+  check('adjusted order total is ₹100', oAdj.data.total === 100)
+  a = await getShop(sA)
+  check('shop total reflects adjusted price (count=2, total=₹280)', a.orderCount === 2 && a.totalRevenue === 280, JSON.stringify(a))
+
+  // 4. Payable bill rounding rule: two ₹4.50 bills round to ₹5 + ₹5 = ₹10 (NOT ₹9)
+  await sleep(15)
+  const oR1 = trackOrder(await accOwner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1, price: 4.5 }], shopId: sA }))
+  await sleep(15)
+  const oR2 = trackOrder(await accOwner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1, price: 4.5 }], shopId: sA }))
+  await sleep(15)
+  const oR3 = trackOrder(await accOwner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1, price: 4.49 }], shopId: sA }))
+  await sleep(15)
+  const oFloat = trackOrder(await accOwner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 3, price: 18.9 }, { id: 'p3', qty: 1, price: 0.8 }], shopId: sA }))
+  check('rounding bills are 5, 5, 4, 58', oR1.data.total === 5 && oR2.data.total === 5 && oR3.data.total === 4 && oFloat.data.total === 58)
+  a = await getShop(sA)
+  check('Alpha total = 180+100+5+5+4+58 = ₹352 (count=6)', a.orderCount === 6 && a.totalRevenue === 352, JSON.stringify(a))
+  check('Alpha lastOrderAt matches newest bill', a.lastOrderAt === oFloat.data.createdAt, `${a.lastOrderAt} vs ${oFloat.data.createdAt}`)
+
+  // 5. Complimentary ₹0 order increments count & updates lastOrderAt without changing total
+  await sleep(15)
+  const oFree = trackOrder(await accOwner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 2, price: 0 }], shopId: sA }))
+  check('complimentary order total is ₹0', oFree.data.total === 0)
+  a = await getShop(sA)
+  check('complimentary order bumps count to 7, keeps total ₹352, updates lastOrderAt', a.orderCount === 7 && a.totalRevenue === 352 && a.lastOrderAt === oFree.data.createdAt, JSON.stringify(a))
+
+  // 6. High-value orders sum accurately (2 × ₹10,000,000 = ₹20,000,000)
+  const oBig1 = trackOrder(await accOwner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1, price: 9999999.99 }], shopId: sB }))
+  await sleep(15)
+  const oBig2 = trackOrder(await accOwner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1, price: 10000000 }], shopId: sB }))
+  let b = await getShop(sB)
+  check('Beta high-value total = ₹20,000,000 (count=2)', b.orderCount === 2 && b.totalRevenue === 20000000, JSON.stringify(b))
+
+  // 7. Unassigned order never leaks into any shop total
+  const oUnassigned = trackOrder(await accAnon.post('/api/orders', { items: [{ id: 'p3', qty: 2 }] }))
+  check('unassigned public order total is ₹80', oUnassigned.data.total === 80)
+  await assertParity('after creates')
+
+  // 8. Single Move (Alpha -> Beta): oMulti (₹180) shifts cleanly
+  await accOwner.patch(`/api/admin/orders/${oMulti.data.id}/shop`, { shopId: sB })
+  a = await getShop(sA)
+  b = await getShop(sB)
+  check('after single move: Alpha = 352-180 = ₹172 (cnt=6)', a.orderCount === 6 && a.totalRevenue === 172, JSON.stringify(a))
+  check('after single move: Beta = 20000180 (cnt=3)', b.orderCount === 3 && b.totalRevenue === 20000180, JSON.stringify(b))
+
+  // 9. Bulk Move (Alpha -> Beta): oAdj (₹100) + oFloat (₹58) = ₹158
+  await accOwner.patch('/api/admin/orders/move', { ids: [oAdj.data.id, oFloat.data.id], shopId: sB })
+  a = await getShop(sA)
+  b = await getShop(sB)
+  check('after bulk move: Alpha = 172-158 = ₹14 (cnt=4: 5+5+4+0)', a.orderCount === 4 && a.totalRevenue === 14, JSON.stringify(a))
+  check('after bulk move: Beta = 20000180+158 = 20000338 (cnt=5)', b.orderCount === 5 && b.totalRevenue === 20000338, JSON.stringify(b))
+  await assertParity('after bulk move')
+
+  // 10. Move back to Unassigned (null) deducts exact amount
+  await accOwner.patch(`/api/admin/orders/${oBig1.data.id}/shop`, { shopId: null })
+  b = await getShop(sB)
+  check('after unassigning ₹10M order: Beta = ₹10,000,338 (cnt=4)', b.orderCount === 4 && b.totalRevenue === 10000338, JSON.stringify(b))
+
+  // 11. Rename shop keeps total, count & lastOrderAt identical
+  const bBeforeRename = await getShop(sB)
+  await accOwner.put(`/api/admin/shops/${sB}`, { name: 'Beta Super Mart Renamed' })
+  const bAfterRename = await getShop(sB)
+  check('rename keeps exact total, count & lastOrderAt', bAfterRename.orderCount === bBeforeRename.orderCount && bAfterRename.totalRevenue === bBeforeRename.totalRevenue && bAfterRename.lastOrderAt === bBeforeRename.lastOrderAt)
+
+  // 12. Delete an order deducts exact total & count
+  await accOwner.del(`/api/admin/orders/${oR3.data.id}`)
+  a = await getShop(sA)
+  check('after deleting ₹4 bill: Alpha = ₹10 (cnt=3: 5+5+0)', a.orderCount === 3 && a.totalRevenue === 10, JSON.stringify(a))
+  await assertParity('after delete')
+
+  // 13. Empty shop remained untouched throughout
+  g = await getShop(sEmpty)
+  check('empty shop still 0 / null / 0', g.orderCount === 0 && g.totalRevenue === 0 && g.lastOrderAt === null)
+
+  // Clean up test orders & shops
+  for (const id of orderIds) {
+    if (id !== oR3.data.id) await accOwner.del(`/api/admin/orders/${id}`)
+  }
+  for (const sid of shopIds) await accOwner.del(`/api/admin/shops/${sid}`)
+}

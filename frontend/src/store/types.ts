@@ -58,6 +58,16 @@ export interface OrderCustomerInfo {
   email?: string
 }
 
+/** Admin-only shop classification directory entry (never modifies historical orders). */
+export interface Shop {
+  id: string
+  name: string
+  createdAt?: string
+  orderCount?: number
+  lastOrderAt?: string | null
+  totalRevenue?: number
+}
+
 export interface Order {
   id: string
   /** ISO date-time. */
@@ -65,6 +75,8 @@ export interface Order {
   items: OrderItem[]
   total: number
   customer?: OrderCustomerInfo
+  /** Optional admin shop classification id (null/undefined for unassigned historical orders). */
+  shopId?: string
   /** Generated demo order (can be cleared in one click). */
   sample?: boolean
 }

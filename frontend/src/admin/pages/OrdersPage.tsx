@@ -1,4 +1,4 @@
-import { Check, ChevronDown, Copy, Download, Eye, IndianRupee, MessageCircle, Package, Plus, ReceiptText, RefreshCw, RotateCcw, Search, ShoppingBag, Trash2 } from 'lucide-react'
+import { Check, ChevronDown, Copy, Download, Eye, FolderInput, IndianRupee, MessageCircle, Package, Plus, ReceiptText, RefreshCw, RotateCcw, Search, ShoppingBag, Store, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import CombinedReceiptsPreviewDialog from '../../components/Order/CombinedReceiptsPreviewDialog'
@@ -18,6 +18,8 @@ import { useStore } from '../../store/StoreContext'
 import type { Order } from '../../store/types'
 import { inr } from '../analytics'
 import { btnDanger, btnPrimary, btnSoft } from '../ui/Card'
+import MoveOrderDialog from '../ui/MoveOrderDialog'
+import ShopSelect from '../ui/ShopSelect'
 
 /**
  * Orders are the shop ledger: ordered items, calculated total, and optional customer delivery contact details.
@@ -37,6 +39,14 @@ const dayLabel = (iso: string, todayStr: string, yesterdayStr: string, locale: s
   return same(d, t) ? todayStr : same(d, y) ? yesterdayStr : d.toLocaleDateString(locale, { weekday: 'long', day: 'numeric', month: 'long' })
 }
 const units = (o: Order) => o.items.reduce((s, i) => s + i.qty, 0)
+const shopMatchKey = (o: Order, names: Map<string, string>) => {
+  const raw =
+    o.customer?.shopName?.trim() ||
+    (o.shopId ? names.get(o.shopId)?.trim() : '') ||
+    o.customer?.name?.trim() ||
+    ''
+  return raw.toLowerCase().replace(/\s+/g, ' ')
+}
 
 function inRange(o: Order, r: Range): boolean {
   if (r === 'all') return true
@@ -46,12 +56,13 @@ function inRange(o: Order, r: Range): boolean {
   return new Date(o.createdAt) >= start
 }
 
-function toCsv(orders: Order[]) {
+function toCsv(orders: Order[], shopNames: Map<string, string>) {
   // A cell that starts with = + - @ would be run as a formula by Excel/Sheets; a leading apostrophe keeps it plain text.
   const esc = (v: string | number) => `"${(/^[=+\-@\t\r]/.test(String(v)) ? "'" : '') + String(v).replace(/"/g, '""')}"`
-  const rows = [['Order', 'Date', 'Customer name', 'Customer shop', 'Customer phone', 'Customer email', 'Product', 'Brand', 'Size', 'Quantity', 'Unit price', 'Line total', 'Order total']]
+  const rows = [['Order', 'Date', 'Shop Classification', 'Customer name', 'Customer shop', 'Customer phone', 'Customer email', 'Product', 'Brand', 'Size', 'Quantity', 'Unit price', 'Line total', 'Order total']]
   for (const o of orders) {
-    for (const i of o.items) rows.push([o.id, new Date(o.createdAt).toISOString(), o.customer?.name ?? '', o.customer?.shopName ?? '', o.customer?.phone ?? '', o.customer?.email ?? '', i.name, i.company, i.size, String(i.qty), String(i.price), String(i.qty * i.price), String(o.total)])
+    const cls = o.shopId ? shopNames.get(o.shopId) ?? '' : ''
+    for (const i of o.items) rows.push([o.id, new Date(o.createdAt).toISOString(), cls, o.customer?.name ?? '', o.customer?.shopName ?? '', o.customer?.phone ?? '', o.customer?.email ?? '', i.name, i.company, i.size, String(i.qty), String(i.price), String(i.qty * i.price), String(o.total)])
   }
   return rows.map((r) => r.map(esc).join(',')).join('\n')
 }
@@ -71,20 +82,24 @@ function orderText(o: Order): string {
   ].join('\n')
 }
 
-function OrderRow({
+export function OrderRow({
   order,
   open,
   selected,
+  shopName,
   onToggle,
   onSelectToggle,
   onReceipt,
+  onMove,
 }: {
   order: Order
   open: boolean
   selected: boolean
+  shopName?: string
   onToggle: () => void
   onSelectToggle: () => void
   onReceipt: () => void
+  onMove: () => void
 }) {
   const { deleteOrder } = useStore()
   const { ta } = useAdminI18n()
@@ -146,6 +161,11 @@ function OrderRow({
             </span>
             <span className="block text-xs text-muted max-md:mt-0.5 max-md:text-[10.5px] max-md:leading-snug">
               {dateOnly(order.createdAt)} · {time(order.createdAt)} · {order.items.length} {order.items.length === 1 ? ta('productWord') : ta('productsWord')} · {u} {u === 1 ? ta('unitWord') : ta('unitsWord')}
+              {shopName && (
+                <span className="ml-1.5 inline-flex items-center gap-1 rounded-full bg-brand/10 px-2 py-0.5 align-middle text-[10.5px] font-bold text-brand dark:bg-brand/20">
+                  <Store size={10} aria-hidden /> {shopName}
+                </span>
+              )}
             </span>
           </span>
           <span className="whitespace-nowrap text-[16px] font-extrabold text-ink max-md:text-[13px]">{inr(order.total)}</span>
@@ -196,6 +216,7 @@ function OrderRow({
             </table>
           </div>
           <div className="mt-4 flex flex-wrap justify-end gap-2">
+            <button type="button" onClick={onMove} className={btnSoft}>{ta('moveBtn')} <span aria-hidden className="h-4 w-px shrink-0 bg-current opacity-30" /> <FolderInput size={14} aria-hidden /></button>
             <button type="button" onClick={() => void copy()} className={btnSoft}>{copied ? ta('copiedTick') : ta('copyOrderBtn')} <span aria-hidden className="h-4 w-px shrink-0 bg-current opacity-30" /> <Copy size={14} aria-hidden /></button>
             <button type="button" onClick={onReceipt} className={btnSoft}>{ta('receiptBtn')} <span aria-hidden className="h-4 w-px bg-current opacity-30" /> <ReceiptText size={14} aria-hidden /></button>
             <button
@@ -216,7 +237,7 @@ function OrderRow({
 
 export default function OrdersPage() {
   const navigate = useNavigate()
-  const { orders, products, settings, refreshOrders, refreshAllOrders, createManualOrder, exportJson, deleteOrdersOlderThan } = useStore()
+  const { orders, shops, products, settings, refreshOrders, refreshAllOrders, createManualOrder, exportJson, deleteOrdersOlderThan } = useStore()
   const { ta, language } = useAdminI18n()
   const confirm = useConfirm()
   const toast = useToast()
@@ -234,16 +255,20 @@ export default function OrdersPage() {
   const [pdfBusy, setPdfBusy] = useState<'preview' | 'download' | 'wa' | null>(null)
   const [pdfPreview, setPdfPreview] = useState<CombinedReceiptsPreview | null>(null)
   const [receiptOrder, setReceiptOrder] = useState<Order | null>(null)
+  const [movingOrder, setMovingOrder] = useState<Order | null>(null)
+  const [bulkMoving, setBulkMoving] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [showManual, setShowManual] = useState(false)
   const [manualItems, setManualItems] = useState<{ id: string; qty: number }[]>([{ id: '', qty: 1 }])
   const [manualName, setManualName] = useState('')
+  const [manualShopId, setManualShopId] = useState('')
   const [manualShopName, setManualShopName] = useState('')
   const [manualPhone, setManualPhone] = useState('')
   const [manualEmail, setManualEmail] = useState('')
   const [manualBusy, setManualBusy] = useState(false)
   const [purgeMonths, setPurgeMonths] = useState(6)
 
+  const shopNames = useMemo(() => new Map(shops.map((s) => [s.id, s.name])), [shops])
   const activeProducts = useMemo(() => products.filter((p) => p.active), [products])
 
   const rows = useMemo(() => {
@@ -252,11 +277,12 @@ export default function OrdersPage() {
       .filter((o) => {
         if (!inRange(o, range)) return false
         if (!t) return true
-        const hay = `${o.id} ${o.customer?.name ?? ''} ${o.customer?.shopName ?? ''} ${o.customer?.phone ?? ''} ${o.customer?.email ?? ''} ${o.items.map((i) => `${i.name} ${i.company}`).join(' ')}`.toLowerCase()
+        const cls = o.shopId ? shopNames.get(o.shopId) ?? '' : ''
+        const hay = `${o.id} ${cls} ${o.customer?.name ?? ''} ${o.customer?.shopName ?? ''} ${o.customer?.phone ?? ''} ${o.customer?.email ?? ''} ${o.items.map((i) => `${i.name} ${i.company}`).join(' ')}`.toLowerCase()
         return hay.includes(t)
       })
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-  }, [orders, range, q])
+  }, [orders, range, q, shopNames])
 
   const doDeltaRefresh = async () => {
     setRefreshing(true)
@@ -292,9 +318,10 @@ export default function OrdersPage() {
               ...(manualEmail.trim() ? { email: manualEmail.trim() } : {}),
             }
           : undefined
-      await createManualOrder({ items: cleanLines, customer })
+      await createManualOrder({ items: cleanLines, customer, ...(manualShopId ? { shopId: manualShopId } : {}) })
       setManualItems([{ id: '', qty: 1 }])
       setManualName('')
+      setManualShopId('')
       setManualShopName('')
       setManualPhone('')
       setManualEmail('')
@@ -345,6 +372,12 @@ export default function OrdersPage() {
   const totalValue = rows.reduce((s, o) => s + o.total, 0)
   const totalUnits = rows.reduce((s, o) => s + units(o), 0)
   const selectedOrders = useMemo(() => rows.filter((o) => selectedIds.has(o.id)), [rows, selectedIds])
+  const sameShopMatchIds = useMemo(() => {
+    const keys = new Set(selectedOrders.map((o) => shopMatchKey(o, shopNames)).filter(Boolean))
+    if (!keys.size) return []
+    return rows.filter((o) => keys.has(shopMatchKey(o, shopNames))).map((o) => o.id)
+  }, [rows, selectedOrders, shopNames])
+  const hasMoreSameShop = sameShopMatchIds.some((id) => !selectedIds.has(id))
 
   const toggleSelect = (id: string) => {
     setSelectedIds((prev) => {
@@ -444,7 +477,7 @@ export default function OrdersPage() {
   }
 
   const exportCsv = () => {
-    const url = URL.createObjectURL(new Blob([toCsv(rows)], { type: 'text/csv;charset=utf-8' }))
+    const url = URL.createObjectURL(new Blob([toCsv(rows, shopNames)], { type: 'text/csv;charset=utf-8' }))
     const a = document.createElement('a')
     a.href = url
     a.download = `orders-${new Date().toISOString().slice(0, 10)}.csv`
@@ -458,6 +491,16 @@ export default function OrdersPage() {
     <div className={`mx-auto flex max-w-[980px] flex-col gap-5 max-md:gap-3.5 ${selectedOrders.length ? 'pb-24' : ''}`}>
       {receiptOrder && (
         <ReceiptDialog order={receiptOrder} onClose={() => setReceiptOrder(null)} />
+      )}
+      {movingOrder && (
+        <MoveOrderDialog order={movingOrder} onClose={() => setMovingOrder(null)} />
+      )}
+      {bulkMoving && selectedOrders.length > 0 && (
+        <MoveOrderDialog
+          orders={selectedOrders}
+          onClose={() => setBulkMoving(false)}
+          onMoved={() => setSelectedIds(new Set())}
+        />
       )}
       {pdfPreview && (
         <CombinedReceiptsPreviewDialog
@@ -544,7 +587,14 @@ export default function OrdersPage() {
           </div>
           <div className="mt-4 grid grid-cols-2 gap-2.5 max-sm:grid-cols-1">
             <input value={manualName} onChange={(e) => setManualName(e.target.value)} placeholder={ta('custNameOpt')} className="h-10 rounded-xl border border-line bg-[#fafafa] px-3 text-[13px] text-ink dark:bg-[#2a2b30]" />
-            <input value={manualShopName} onChange={(e) => setManualShopName(e.target.value)} placeholder={ta('custShopOpt')} className="h-10 rounded-xl border border-line bg-[#fafafa] px-3 text-[13px] text-ink dark:bg-[#2a2b30]" />
+            <ShopSelect
+              value={manualShopId}
+              onChange={(shop) => {
+                setManualShopId(shop?.id ?? '')
+                setManualShopName(shop?.name ?? '')
+              }}
+              ariaLabel={ta('shopNameLabel')}
+            />
             <input value={manualPhone} onChange={(e) => setManualPhone(e.target.value)} placeholder={ta('custPhoneOpt')} className="h-10 rounded-xl border border-line bg-[#fafafa] px-3 text-[13px] text-ink dark:bg-[#2a2b30]" />
             <input value={manualEmail} onChange={(e) => setManualEmail(e.target.value)} placeholder={ta('custEmailOpt')} className="h-10 rounded-xl border border-line bg-[#fafafa] px-3 text-[13px] text-ink dark:bg-[#2a2b30]" />
           </div>
@@ -588,9 +638,11 @@ export default function OrdersPage() {
                   order={o}
                   open={openId === o.id}
                   selected={selectedIds.has(o.id)}
+                  shopName={o.shopId ? shopNames.get(o.shopId) : undefined}
                   onToggle={() => setOpenId(openId === o.id ? null : o.id)}
                   onSelectToggle={() => toggleSelect(o.id)}
                   onReceipt={() => void openSingleReceipt(o)}
+                  onMove={() => setMovingOrder(o)}
                 />
               ))}
             </ul>
@@ -602,13 +654,22 @@ export default function OrdersPage() {
         <div
           role="region"
           aria-label={ta('ordersSelected', { n: selectedOrders.length })}
-          className="fixed bottom-4 left-1/2 z-40 flex w-[calc(100%-24px)] max-w-[820px] -translate-x-1/2 flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[#ececf0] bg-white/95 px-4 py-3 shadow-[0_12px_36px_rgba(0,0,0,0.18)] backdrop-blur-md dark:border-[#45464c] dark:bg-[#2c2d32]/95 max-sm:px-3 max-sm:py-2.5"
+          className="fixed bottom-4 left-1/2 z-40 flex w-[calc(100%-24px)] max-w-[940px] -translate-x-1/2 flex-wrap items-center justify-center gap-x-4 gap-y-2.5 rounded-2xl border border-[#ececf0] bg-white/95 px-4 py-3 shadow-[0_12px_36px_rgba(0,0,0,0.18)] backdrop-blur-md dark:border-[#45464c] dark:bg-[#2c2d32]/95 max-sm:px-3 max-sm:py-2.5 lg:left-[calc(50%+132px)] lg:max-w-[min(940px,calc(100%-296px))]"
         >
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-[#dcfce7] px-3 py-1 text-[12.5px] font-bold text-[#15803d] dark:bg-[#14532d]/60 dark:text-[#4ade80]">
               <Check size={14} strokeWidth={2.75} aria-hidden />
               {ta('ordersSelected', { n: selectedOrders.length })}
             </span>
+            {hasMoreSameShop && (
+              <button
+                type="button"
+                onClick={() => setSelectedIds((prev) => new Set([...prev, ...sameShopMatchIds]))}
+                className="cursor-pointer rounded-full border border-brand/40 bg-brand/10 px-2.5 py-1 text-[12px] font-semibold text-brand transition-colors hover:bg-brand hover:text-white dark:bg-brand/20"
+              >
+                {ta('selectSameShop', { n: sameShopMatchIds.length })}
+              </button>
+            )}
             {selectedOrders.length < rows.length && (
               <button
                 type="button"
@@ -626,7 +687,15 @@ export default function OrdersPage() {
               {ta('clearSelection')}
             </button>
           </div>
-          <div className="flex flex-wrap items-center gap-2 max-sm:gap-1.5">
+          <div className="flex flex-wrap items-center justify-center gap-2 max-sm:gap-1.5">
+            <button
+              type="button"
+              disabled={pdfBusy !== null}
+              onClick={() => setBulkMoving(true)}
+              className={`${btnSoft} !h-9 !rounded-full !px-3.5 !text-[12.5px] max-sm:!px-3 max-sm:!text-[12px]`}
+            >
+              {ta('moveBtn')} <span aria-hidden className="h-4 w-px bg-current opacity-30" /> <FolderInput size={14} aria-hidden />
+            </button>
             <button
               type="button"
               disabled={pdfBusy !== null}

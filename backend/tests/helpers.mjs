@@ -53,6 +53,7 @@ export class Client {
   get(path, opts) { return this.call('GET', path, undefined, opts) }
   post(path, body, opts) { return this.call('POST', path, body, { json: true, ...opts }) }
   put(path, body, opts) { return this.call('PUT', path, body, { json: true, ...opts }) }
+  patch(path, body, opts) { return this.call('PATCH', path, body, { json: true, ...opts }) }
   del(path, opts) { return this.call('DELETE', path, undefined, { json: true, ...opts }) }
 
   login(user, pass) { return this.post('/api/admin/login', { user, pass }) }

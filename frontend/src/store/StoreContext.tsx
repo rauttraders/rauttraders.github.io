@@ -6,7 +6,7 @@ import { flushPendingOrdersOnce } from '../hooks/usePendingOrders'
 import { upgradeRecentOrder } from '../hooks/useRecentOrders'
 import { api } from '../lib/api'
 import { imageFromStored, imageToStored, makeSampleOrders, seedLogoFor, slugify } from './seed'
-import type { Brand, Category, Order, OrderCustomerInfo, OrderItem, Product, Settings, Slide, StoreState } from './types'
+import type { Brand, Category, Order, OrderCustomerInfo, OrderItem, Product, Settings, Shop, Slide, StoreState } from './types'
 
 /**
  * All shared data lives in the Cloudflare Worker + D1 API (backend/):
@@ -75,6 +75,8 @@ export interface NewOrder {
   key?: string
   items: Pick<OrderItem, 'id' | 'qty'>[]
   customer?: OrderCustomerInfo
+  /** Admin manual order only: optional shop classification id. Ignored by public storefront orders. */
+  shopId?: string
 }
 
 /** Admin-only order line allowing an optional per-order unit price override. */
@@ -87,6 +89,8 @@ export interface AdminOrderLine {
 export interface AdminNewOrder {
   items: AdminOrderLine[]
   customer?: OrderCustomerInfo
+  /** Optional shop classification id for automatic order grouping. */
+  shopId?: string
 }
 
 export interface PlacedOrder {
@@ -97,6 +101,8 @@ export interface PlacedOrder {
 }
 
 interface StoreApi extends StoreState {
+  /** Admin-only saved shop names for order classification. */
+  shops: Shop[]
   /** False until the first load from the server finishes. */
   ready: boolean
   /** True when the server couldn't be reached (storefront shows cached/sample view; admin editing disabled). */
@@ -126,6 +132,15 @@ interface StoreApi extends StoreState {
   createManualOrder: (o: NewOrder) => Promise<Order>
   /** Admin: place an order with optional per-line unit price adjustments (never modifies catalogue prices). */
   createAdminOrder: (o: AdminNewOrder) => Promise<Order>
+  /** Admin: shop classification directory management. */
+  refreshShops: () => Promise<void>
+  createShop: (name: string) => Promise<Shop>
+  renameShop: (id: string, name: string) => Promise<Shop>
+  deleteShop: (id: string) => Promise<void>
+  /** Admin: move an existing order to a shop classification (updates ONLY orders.shop_id). */
+  moveOrderToShop: (orderId: string, shopId: string | null) => Promise<void>
+  /** Admin: bulk-move multiple existing orders to a shop classification (updates ONLY orders.shop_id). */
+  moveOrdersToShop: (orderIds: string[], shopId: string | null) => Promise<number>
   deleteOrder: (id: string) => void
   /** Manual / periodic delta poll for new orders. */
   refreshOrders: () => Promise<void>
@@ -150,6 +165,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const toast = useToast()
   const [cat, setCat] = useState<Omit<StoreState, 'orders'>>(() => ({ products: [], categories: [], brands: [], slides: [], settings: mergeSettings(null) }))
   const [orders, setOrders] = useState<Order[]>([])
+  const [shops, setShops] = useState<Shop[]>([])
   const [ready, setReady] = useState(false)
   const [offline, setOffline] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -190,10 +206,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
       if (!isAlive()) return
       if (isAuthed) {
-        // Load /admin/state and /admin/orders independently so a failed orders fetch never blanks the catalogue.
-        const [stateRes, ordersRes] = await Promise.allSettled([
+        // Load /admin/state, /admin/orders and /admin/shops independently so a failed fetch never blanks the catalogue.
+        const [stateRes, ordersRes, shopsRes] = await Promise.allSettled([
           api<Catalogue>('/admin/state'),
           api<Order[]>('/admin/orders'),
+          api<Shop[]>('/admin/shops'),
         ])
         if (!isAlive()) return
         if (stateRes.status === 'rejected') {
@@ -211,9 +228,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           const newest = ordersRes.value.reduce<string | null>((max, o) => (!max || o.createdAt > max ? o.createdAt : max), null)
           latestOrderTs.current = newest ?? new Date(0).toISOString()
         }
+        if (shopsRes.status === 'fulfilled') {
+          setShops(shopsRes.value)
+        }
       } else {
         setCat(fromServer(pub))
         setOrders([])
+        setShops([])
       }
       setOffline(false)
     } catch {
@@ -434,18 +455,111 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     })
   }, [ready, offline, authed, placeOrder])
 
+  const refreshShops = useCallback(async () => {
+    if (!authed) return
+    const list = await api<Shop[]>('/admin/shops')
+    setShops(list)
+  }, [authed])
+
+  const createShop = useCallback(
+    async (name: string): Promise<Shop> => {
+      const created = await api<Shop>('/admin/shops', { body: { name } })
+      setShops((prev) =>
+        [...prev.filter((x) => x.id !== created.id), created].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })),
+      )
+      toast.success(`Shop "${created.name}" added`)
+      return created
+    },
+    [toast],
+  )
+
+  const renameShop = useCallback(
+    async (id: string, name: string): Promise<Shop> => {
+      const updated = await api<Shop>(`/admin/shops/${encodeURIComponent(id)}`, { method: 'PUT', body: { name } })
+      setShops((prev) =>
+        prev.map((x) => (x.id === id ? updated : x)).sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })),
+      )
+      toast.success(`Shop renamed to "${updated.name}"`)
+      return updated
+    },
+    [toast],
+  )
+
+  const deleteShop = useCallback(
+    async (id: string): Promise<void> => {
+      await api(`/admin/shops/${encodeURIComponent(id)}`, { method: 'DELETE', body: {} })
+      setShops((prev) => prev.filter((x) => x.id !== id))
+      toast.success('Shop deleted')
+    },
+    [toast],
+  )
+
+  const moveOrderToShop = useCallback(
+    async (orderId: string, shopId: string | null): Promise<void> => {
+      const res = await api<{ id: string; shopId: string | null; shopName: string | null }>(`/admin/orders/${encodeURIComponent(orderId)}/shop`, {
+        method: 'PATCH',
+        body: { shopId },
+      })
+      setOrders((prev) =>
+        prev.map((o) => {
+          if (o.id !== orderId) return o
+          const next = { ...o }
+          if (res.shopId) next.shopId = res.shopId
+          else delete next.shopId
+          return next
+        }),
+      )
+      void refreshShops().catch(() => {})
+      toast.success(res.shopName ? `Order ${orderId} moved to ${res.shopName}` : `Order ${orderId} marked unassigned`)
+    },
+    [refreshShops, toast],
+  )
+
+  const moveOrdersToShop = useCallback(
+    async (orderIds: string[], shopId: string | null): Promise<number> => {
+      if (!orderIds.length) return 0
+      const res = await api<{ moved: number; shopId: string | null; shopName: string | null }>('/admin/orders/move', {
+        method: 'PATCH',
+        body: { ids: orderIds, shopId },
+      })
+      const idSet = new Set(orderIds)
+      setOrders((prev) =>
+        prev.map((o) => {
+          if (!idSet.has(o.id)) return o
+          const next = { ...o }
+          if (res.shopId) next.shopId = res.shopId
+          else delete next.shopId
+          return next
+        }),
+      )
+      void refreshShops().catch(() => {})
+      toast.success(
+        res.shopName
+          ? `${res.moved} order${res.moved === 1 ? '' : 's'} moved to ${res.shopName}`
+          : `${res.moved} order${res.moved === 1 ? '' : 's'} marked unassigned`,
+      )
+      return res.moved
+    },
+    [refreshShops, toast],
+  )
+
   const createManualOrder = useCallback(
     async (o: NewOrder): Promise<Order> => {
       const created = await api<Order>('/admin/orders', {
-        body: { items: o.items.map((i) => ({ id: i.id, qty: i.qty })), ...(o.customer ? { customer: o.customer } : {}) },
+        body: {
+          items: o.items.map((i) => ({ id: i.id, qty: i.qty })),
+          ...(o.customer ? { customer: o.customer } : {}),
+          ...(o.shopId ? { shopId: o.shopId } : {}),
+        },
       })
       setOrders((prev) => [created, ...prev.filter((x) => x.id !== created.id)])
       known.current?.add(created.id)
       if (!latestOrderTs.current || created.createdAt > latestOrderTs.current) latestOrderTs.current = created.createdAt
+      if (created.shopId) void refreshShops().catch(() => {})
       toast.success(`Order ${created.id} added`)
       return created
     },
-    [toast],
+    [refreshShops, toast],
   )
 
   const createAdminOrder = useCallback(
@@ -454,15 +568,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         body: {
           items: o.items.map((i) => (i.price !== undefined ? { id: i.id, qty: i.qty, price: i.price } : { id: i.id, qty: i.qty })),
           ...(o.customer ? { customer: o.customer } : {}),
+          ...(o.shopId ? { shopId: o.shopId } : {}),
         },
       })
       setOrders((prev) => [created, ...prev.filter((x) => x.id !== created.id)])
       known.current?.add(created.id)
       if (!latestOrderTs.current || created.createdAt > latestOrderTs.current) latestOrderTs.current = created.createdAt
+      if (created.shopId) void refreshShops().catch(() => {})
       toast.success(`Order ${created.id} placed`)
       return created
     },
-    [toast],
+    [refreshShops, toast],
   )
 
   const deleteOrder = useCallback(
@@ -519,11 +635,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     async (text: string) => {
       try {
         await api('/admin/restore', { body: JSON.parse(text) })
-        const [data, list] = await Promise.all([api<Catalogue>('/admin/state'), api<Order[]>('/admin/orders')])
+        const [data, list, shopList] = await Promise.all([api<Catalogue>('/admin/state'), api<Order[]>('/admin/orders'), api<Shop[]>('/admin/shops').catch(() => [] as Shop[])])
         version.current = data.version
         loadedOk.current = typeof data.version === 'number'
         known.current = new Set(list.map((o) => o.id))
         setOrders(list)
+        setShops(shopList)
         const newest = list.reduce<string | null>((max, o) => (!max || o.createdAt > max ? o.createdAt : max), null)
         latestOrderTs.current = newest ?? new Date(0).toISOString()
         setCat(fromServer(data))
@@ -539,6 +656,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     () => ({
       ...cat,
       orders,
+      shops,
       ready,
       offline,
       saving,
@@ -557,6 +675,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       placeOrder,
       createManualOrder,
       createAdminOrder,
+      refreshShops,
+      createShop,
+      renameShop,
+      deleteShop,
+      moveOrderToShop,
+      moveOrdersToShop,
       deleteOrder,
       refreshOrders,
       refreshAllOrders,
@@ -567,7 +691,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       exportJson,
       importJson,
     }),
-    [cat, orders, ready, offline, saving, saveError, newOrders, retryLoad, retrySave, saveProduct, deleteProduct, saveCategory, deleteCategory, setSlides, saveBrand, deleteBrand, updateSettings, placeOrder, createManualOrder, createAdminOrder, deleteOrder, refreshOrders, refreshAllOrders, deleteOrdersOlderThan, loadSampleOrders, clearSampleOrders, resetAll, exportJson, importJson],
+    [cat, orders, shops, ready, offline, saving, saveError, newOrders, retryLoad, retrySave, saveProduct, deleteProduct, saveCategory, deleteCategory, setSlides, saveBrand, deleteBrand, updateSettings, placeOrder, createManualOrder, createAdminOrder, refreshShops, createShop, renameShop, deleteShop, moveOrderToShop, moveOrdersToShop, deleteOrder, refreshOrders, refreshAllOrders, deleteOrdersOlderThan, loadSampleOrders, clearSampleOrders, resetAll, exportJson, importJson],
   )
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

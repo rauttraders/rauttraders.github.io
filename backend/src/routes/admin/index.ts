@@ -6,11 +6,12 @@ import { readCatalogue, writeCatalogue } from '../../db/catalogue'
 import { externalizeImages } from '../../db/images'
 import { clearSampleOrders, deleteOrder, deleteOrdersOlderThan, importOrders, listOrders, listOrdersSince, placeAdminOrder, wipeOrders } from '../../db/orders'
 import { createSession, endOtherSessions, endSession, SESSION_MS } from '../../db/sessions'
+import { assignOrderShop, assignOrdersShop, createShop, deleteShop, findShopById, importShops, listShops, renameShop } from '../../db/shops'
 import type { AdminRow, AppEnv, Env } from '../../env'
-import { cleanAdminOrderLines, cleanCatalogue, cleanImportOrders, cleanOrderCustomer } from '../../lib/clean'
+import { cleanAdminOrderLines, cleanCatalogue, cleanImportOrders, cleanImportShops, cleanOrderCustomer } from '../../lib/clean'
 import { dummyHash, hashPassword, iterationsFrom, needsRehash, verifyPassword } from '../../lib/crypto'
 import { HttpError, str } from '../../lib/http'
-import { cleanImageRef, cleanText, emailProblem, passwordProblem, usernameProblem } from '../../lib/validate'
+import { cleanId, cleanImageRef, cleanText, emailProblem, passwordProblem, usernameProblem } from '../../lib/validate'
 import { KB, MB, maxBody, rateLimit } from '../../middleware/limits'
 import { assertOriginAllowed, bearerToken, clientIp, isLocalHost, requireAdmin } from '../../middleware/security'
 import { publicCacheKey } from '../public'
@@ -195,6 +196,33 @@ adminRoutes.put('/state', async (c) => {
   return c.json({ products: catalogue.products, brands: catalogue.brands, slides: catalogue.slides, version })
 })
 
+// ───────────── shops (classification directory — never modifies historical orders) ─────────────
+adminRoutes.get('/shops', async (c) => c.json(await listShops(c.env.DB)))
+
+adminRoutes.post('/shops', async (c) => {
+  const b = await bodyOf(c)
+  const name = cleanText(b.name, 120, 'Shop name', true)
+  const created = await createShop(c.env.DB, name)
+  await audit(c.env.DB, c.get('admin').username, 'shop.create', created.name)
+  return c.json(created, 201)
+})
+
+adminRoutes.put('/shops/:id', async (c) => {
+  const id = cleanId(c.req.param('id'), 'shop')
+  const b = await bodyOf(c)
+  const name = cleanText(b.name, 120, 'Shop name', true)
+  const updated = await renameShop(c.env.DB, id, name)
+  await audit(c.env.DB, c.get('admin').username, 'shop.rename', `${id} -> ${updated.name}`)
+  return c.json(updated)
+})
+
+adminRoutes.delete('/shops/:id', async (c) => {
+  const id = cleanId(c.req.param('id'), 'shop')
+  await deleteShop(c.env.DB, id)
+  await audit(c.env.DB, c.get('admin').username, 'shop.delete', id)
+  return c.json({ ok: true })
+})
+
 // ───────────── orders (the ledger) ─────────────
 adminRoutes.get('/orders', async (c) => c.json(await listOrders(c.env.DB)))
 
@@ -206,15 +234,47 @@ adminRoutes.get('/orders/since', async (c) => {
   return c.json(await listOrdersSince(c.env.DB, new Date(parsed).toISOString()))
 })
 
-// Phase-4: manual / admin order creation (supports optional admin-only per-line unit price overrides).
+// Phase-4: manual / admin order creation (supports optional admin-only per-line unit price overrides and shop classification).
 adminRoutes.post('/orders', async (c) => {
   const b = await bodyOf(c)
   const lines = cleanAdminOrderLines(b.items)
   const customer = cleanOrderCustomer(b.customer)
-  const placed = await placeAdminOrder(c.env.DB, lines, customer)
+  let shopId: string | null = null
+  if (b.shopId !== undefined && b.shopId !== null && b.shopId !== '') {
+    shopId = cleanId(b.shopId, 'shop')
+    const shop = await findShopById(c.env.DB, shopId)
+    if (!shop) throw new HttpError(400, 'Selected shop was not found. Please pick a valid shop.')
+  }
+  const placed = await placeAdminOrder(c.env.DB, lines, customer, shopId)
   const auditDetail = placed.overrideCount > 0 ? `${placed.id} (${placed.overrideCount} price adj.)` : placed.id
   await audit(c.env.DB, c.get('admin').username, 'order.manual', auditDetail)
-  return c.json({ id: placed.id, total: placed.total, createdAt: placed.createdAt, items: placed.items, ...(customer ? { customer } : {}) }, 201)
+  return c.json({ id: placed.id, total: placed.total, createdAt: placed.createdAt, items: placed.items, ...(customer ? { customer } : {}), ...(shopId ? { shopId } : {}) }, 201)
+})
+
+// Bulk-move multiple existing orders to one shop classification (updates ONLY orders.shop_id).
+adminRoutes.patch('/orders/move', async (c) => {
+  const b = await bodyOf(c)
+  if (!Array.isArray(b.ids) || b.ids.length === 0) throw new HttpError(400, 'Select at least one order to move.')
+  if (b.ids.length > 500) throw new HttpError(413, 'Too many orders selected at once (maximum 500).')
+  const ids = b.ids.map((x) => {
+    if (typeof x !== 'string' || !/^RT-\d{1,9}$/.test(x)) throw new HttpError(400, 'Invalid order id.')
+    return x
+  })
+  const shopId = b.shopId === null || b.shopId === undefined || b.shopId === '' ? null : cleanId(b.shopId, 'shop')
+  const res = await assignOrdersShop(c.env.DB, ids, shopId)
+  await audit(c.env.DB, c.get('admin').username, 'orders.move', `${res.moved} orders -> ${res.shopName ?? 'Unassigned'}`)
+  return c.json(res)
+})
+
+// Move an existing order to a shop classification (updates ONLY orders.shop_id; original order details stay untouched).
+adminRoutes.patch('/orders/:id/shop', async (c) => {
+  const id = c.req.param('id')
+  if (!/^RT-\d{1,9}$/.test(id)) throw new HttpError(404, 'Order not found')
+  const b = await bodyOf(c)
+  const shopId = b.shopId === null || b.shopId === undefined || b.shopId === '' ? null : cleanId(b.shopId, 'shop')
+  const res = await assignOrderShop(c.env.DB, id, shopId)
+  await audit(c.env.DB, c.get('admin').username, 'order.move', `${id} -> ${res.shopName ?? 'Unassigned'}`)
+  return c.json(res)
 })
 
 adminRoutes.post('/orders/sample', async (c) => {
@@ -256,9 +316,9 @@ adminRoutes.delete('/orders/:id', async (c) => {
 
 // ───────────── backup / restore ─────────────
 adminRoutes.get('/backup', async (c) => {
-  const [catalogue, orders] = await Promise.all([readCatalogue(c.env.DB, false), listOrders(c.env.DB, 100000)])
+  const [catalogue, orders, shops] = await Promise.all([readCatalogue(c.env.DB, false), listOrders(c.env.DB, 100000), listShops(c.env.DB)])
   await audit(c.env.DB, c.get('admin').username, 'backup.download', `${orders.length} orders`)
-  return c.json({ app: 'raut-traders', exportedAt: new Date().toISOString(), products: catalogue.products, categories: catalogue.categories, brands: catalogue.brands, slides: catalogue.slides, settings: catalogue.settings, orders })
+  return c.json({ app: 'raut-traders', exportedAt: new Date().toISOString(), products: catalogue.products, categories: catalogue.categories, brands: catalogue.brands, slides: catalogue.slides, settings: catalogue.settings, shops, orders })
 })
 
 adminRoutes.post('/restore', async (c) => {
@@ -266,6 +326,7 @@ adminRoutes.post('/restore', async (c) => {
   if (b.app !== 'raut-traders') throw new HttpError(400, 'This file is not a backup from this site.')
   // Everything is checked BEFORE anything is changed, so a bad file cannot leave a half-restored shop.
   const catalogue = cleanCatalogue(b)
+  const shops = cleanImportShops(b.shops)
   const orders = cleanImportOrders(b.orders)
   const refs = await externalizeImages(c.env.DB, [...catalogue.products.map((p) => p.image), ...catalogue.brands.map((x) => x.logo), ...catalogue.slides.map((s) => s.image)])
   let i = 0
@@ -273,6 +334,7 @@ adminRoutes.post('/restore', async (c) => {
   for (const x of catalogue.brands) x.logo = refs[i++]
   for (const s of catalogue.slides) s.image = refs[i++]
   await writeCatalogue(c.env.DB, catalogue)
+  if (shops.length > 0) await importShops(c.env.DB, shops)
   if (Array.isArray(b.orders)) {
     await wipeOrders(c.env.DB) // a restore replaces the ledger with the backup's
     await importOrders(c.env.DB, orders)

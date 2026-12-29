@@ -151,11 +151,33 @@ export function cleanImportOrders(v: unknown, maxOrders = MAX_RESTORE_ORDERS): I
       price: Math.min(10_000_000, Math.max(0, num(i.price))), qty: Math.min(999, Math.max(0, Math.floor(num(i.qty)))),
     })).filter((i) => ID_RE.test(i.id) && i.qty >= 1)
     lines += items.length
-    // Phase-5: preserve customer details from backup so a restore doesn't lose buyer info.
+    // Phase-5: preserve customer details and optional shop classification from backup so restore keeps organization intact.
     const customer = cleanOrderCustomer(o.customer)
-    return { id: /^RT-\d{1,9}$/.test(id) ? id : '', createdAt: Number.isNaN(when) ? new Date().toISOString() : new Date(when).toISOString(), sample: o.sample === true, items, ...(customer ? { customer } : {}) }
+    const rawShopId = typeof o.shopId === 'string' ? o.shopId.trim() : ''
+    const shopId = rawShopId && ID_RE.test(rawShopId) ? rawShopId : undefined
+    return { id: /^RT-\d{1,9}$/.test(id) ? id : '', createdAt: Number.isNaN(when) ? new Date().toISOString() : new Date(when).toISOString(), sample: o.sample === true, items, ...(customer ? { customer } : {}), ...(shopId ? { shopId } : {}) }
   }).filter((o) => o.items.length > 0)
   if (lines > MAX_RESTORE_LINES) throw new HttpError(413, `Too many order lines in one restore (maximum ${MAX_RESTORE_LINES.toLocaleString('en-IN')}).`)
+  return out
+}
+
+/** Validates optional shops array inside a backup file (older backups without shops return []). */
+export function cleanImportShops(v: unknown): { id: string; name: string; createdAt?: string }[] {
+  if (v === undefined || v === null) return []
+  if (!Array.isArray(v)) throw new HttpError(400, 'Shops must be a list.')
+  if (v.length > 5000) throw new HttpError(413, 'Too many shops (maximum 5,000).')
+  const seen = new Set<string>()
+  const out: { id: string; name: string; createdAt?: string }[] = []
+  for (const raw of v) {
+    if (!isObj(raw)) continue
+    const id = typeof raw.id === 'string' ? raw.id.trim() : ''
+    if (!ID_RE.test(id) || seen.has(id)) continue
+    const name = str(raw.name, 120)
+    if (!name) continue
+    seen.add(id)
+    const when = Date.parse(str(raw.createdAt, 40))
+    out.push({ id, name, ...(Number.isNaN(when) ? {} : { createdAt: new Date(when).toISOString() }) })
+  }
   return out
 }
 
