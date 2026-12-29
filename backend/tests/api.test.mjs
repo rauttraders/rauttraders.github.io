@@ -184,8 +184,11 @@ section('Phase 3: incremental orders/since poll')
 section('Phase 4: admin manual order safety net')
 {
   check('POST /api/admin/orders requires admin (401)', (await anon.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1 }] })).status === 401)
-  const res = await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 2 }], customer: { name: 'Manual Shop', phone: '9876543210' } })
-  check('admin manual order creates priced RT- order', res.status === 201 && /^RT-\d+$/.test(res.data.id) && res.data.total === 60 && res.data.customer?.name === 'Manual Shop', JSON.stringify(res.data))
+  check('POST /api/admin/orders requires shopId (400)', (await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1 }] })).status === 400)
+  check('POST /api/admin/orders rejects empty shopId (400)', (await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1 }], shopId: '' })).status === 400)
+  const manualShop = (await owner.post('/api/admin/shops', { name: 'Manual Shop' })).data
+  const res = await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 2 }], customer: { name: 'Manual Shop', phone: '9876543210' }, shopId: manualShop.id })
+  check('admin manual order creates priced RT- order with shopId', res.status === 201 && /^RT-\d+$/.test(res.data.id) && res.data.total === 60 && res.data.customer?.name === 'Manual Shop' && res.data.shopId === manualShop.id && res.data.customer?.shopName === 'Manual Shop', JSON.stringify(res.data))
   const auditRows = (await owner.get('/api/admin/audit')).data
   check('manual order records audit entry', auditRows.some((a) => a.action === 'order.manual' && a.detail === res.data.id))
 }
@@ -231,11 +234,13 @@ section('Admin Create Order: per-order price adjustment (isolated from catalogue
 {
   const createdIds = []
   const track = (r) => { if (r?.data?.id) createdIds.push(r.data.id); return r }
+  const testShopId = (await owner.post('/api/admin/shops', { name: 'Create Order Test Shop' })).data.id
 
   // 1. Discount override (p1 default ₹30 → ₹15, qty 2 → ₹30 instead of ₹60)
   const adjRes = track(await owner.post('/api/admin/orders', {
     items: [{ id: 'p1', qty: 2, price: 15 }],
     customer: { name: 'Discount Buyer', shopName: 'Shree Mart', phone: '9876543210' },
+    shopId: testShopId,
   }))
   check('admin order accepts adjusted unit price (2 × ₹15 = ₹30)', adjRes.status === 201 && adjRes.data.total === 30 && adjRes.data.items[0].price === 15, JSON.stringify(adjRes.data))
   let auditRows = (await owner.get('/api/admin/audit')).data
@@ -244,12 +249,14 @@ section('Admin Create Order: per-order price adjustment (isolated from catalogue
   // 2. Markup override (p1 default ₹30 → ₹50, qty 2 → ₹100)
   const markupRes = track(await owner.post('/api/admin/orders', {
     items: [{ id: 'p1', qty: 2, price: 50 }],
+    shopId: testShopId,
   }))
   check('admin order accepts higher unit price (2 × ₹50 = ₹100)', markupRes.status === 201 && markupRes.data.total === 100 && markupRes.data.items[0].price === 50, JSON.stringify(markupRes.data))
 
   // 3. Same-as-default override does NOT count as a price adjustment in audit log
   const sameRes = track(await owner.post('/api/admin/orders', {
     items: [{ id: 'p1', qty: 2, price: 30 }],
+    shopId: testShopId,
   }))
   auditRows = (await owner.get('/api/admin/audit')).data
   check('override equal to default price logs plain order id', sameRes.status === 201 && sameRes.data.total === 60 && auditRows.some((a) => a.action === 'order.manual' && a.detail === sameRes.data.id))
@@ -260,6 +267,7 @@ section('Admin Create Order: per-order price adjustment (isolated from catalogue
       { id: 'p1', qty: 2, price: 50 },
       { id: 'p3', qty: 1, price: 55.5 },
     ],
+    shopId: testShopId,
   }))
   auditRows = (await owner.get('/api/admin/audit')).data
   check('mixed basket sums overrides accurately (100 + 55.50 = 155.50 → ₹156)', mixedRes.status === 201 && mixedRes.data.total === 156 && mixedRes.data.items.length === 2, JSON.stringify(mixedRes.data))
@@ -276,6 +284,7 @@ section('Admin Create Order: per-order price adjustment (isolated from catalogue
       { id: 'p1', qty: 2, price: 20 },
       { id: 'p1', qty: 3, price: 25 },
     ],
+    shopId: testShopId,
   }))
   check('duplicate admin lines merge qty (5) and keep latest price (₹25 → ₹125)', dupRes.status === 201 && dupRes.data.total === 125 && dupRes.data.items.length === 1 && dupRes.data.items[0].qty === 5 && dupRes.data.items[0].price === 25, JSON.stringify(dupRes.data))
 
@@ -315,26 +324,28 @@ section('Admin Create Order: per-order price adjustment (isolated from catalogue
     ['₹9999999.99 × 1 (near ceiling) → ₹10000000', [{ id: 'p1', qty: 1, price: 9999999.99 }], 10000000],
   ]
   for (const [label, items, expectedTotal] of matrix) {
-    const r = track(await owner.post('/api/admin/orders', { items }))
+    const r = track(await owner.post('/api/admin/orders', { items, shopId: testShopId }))
     check(`matrix: ${label}`, r.status === 201 && r.data.total === expectedTotal, JSON.stringify(r.data))
   }
 
   // 10. Validation & auth guards
-  check('admin order rejects unauthenticated request (401)', (await anon.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1, price: 1 }] })).status === 401)
-  check('admin order rejects negative unit price -5 (400)', (await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1, price: -5 }] })).status === 400)
-  check('admin order rejects negative unit price -0.01 (400)', (await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1, price: -0.01 }] })).status === 400)
-  check('admin order rejects non-numeric unit price (400)', (await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1, price: 'free' }] })).status === 400)
-  check('admin order rejects >10,000,000 price 10000000.01 (400)', (await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1, price: 10000000.01 }] })).status === 400)
-  check('admin order rejects absurdly large price 1e15 (400)', (await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1, price: 1e15 }] })).status === 400)
-  check('admin order rejects 3-decimal unit price 1.005 (400)', (await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1, price: 1.005 }] })).status === 400)
-  check('admin order rejects scientific notation unit price 1e-5 (400)', (await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1, price: '1e-5' }] })).status === 400)
-  check('admin order rejects qty 0 (400)', (await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 0, price: 10 }] })).status === 400)
-  check('admin order rejects fractional qty 1.5 (400)', (await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1.5, price: 10 }] })).status === 400)
-  check('admin order rejects qty 1000 (400)', (await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1000, price: 10 }] })).status === 400)
-  check('admin order rejects inactive product p2 (409)', (await owner.post('/api/admin/orders', { items: [{ id: 'p2', qty: 1, price: 5 }] })).status === 409)
-  check('admin order rejects unknown product (409)', (await owner.post('/api/admin/orders', { items: [{ id: 'no-such-item', qty: 1, price: 5 }] })).status === 409)
+  check('admin order rejects unauthenticated request (401)', (await anon.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1, price: 1 }], shopId: testShopId })).status === 401)
+  check('admin order rejects missing shopId (400)', (await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1, price: 10 }] })).status === 400)
+  check('admin order rejects negative unit price -5 (400)', (await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1, price: -5 }], shopId: testShopId })).status === 400)
+  check('admin order rejects negative unit price -0.01 (400)', (await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1, price: -0.01 }], shopId: testShopId })).status === 400)
+  check('admin order rejects non-numeric unit price (400)', (await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1, price: 'free' }], shopId: testShopId })).status === 400)
+  check('admin order rejects >10,000,000 price 10000000.01 (400)', (await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1, price: 10000000.01 }], shopId: testShopId })).status === 400)
+  check('admin order rejects absurdly large price 1e15 (400)', (await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1, price: 1e15 }], shopId: testShopId })).status === 400)
+  check('admin order rejects 3-decimal unit price 1.005 (400)', (await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1, price: 1.005 }], shopId: testShopId })).status === 400)
+  check('admin order rejects scientific notation unit price 1e-5 (400)', (await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1, price: '1e-5' }], shopId: testShopId })).status === 400)
+  check('admin order rejects qty 0 (400)', (await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 0, price: 10 }], shopId: testShopId })).status === 400)
+  check('admin order rejects fractional qty 1.5 (400)', (await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1.5, price: 10 }], shopId: testShopId })).status === 400)
+  check('admin order rejects qty 1000 (400)', (await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1000, price: 10 }], shopId: testShopId })).status === 400)
+  check('admin order rejects inactive product p2 (409)', (await owner.post('/api/admin/orders', { items: [{ id: 'p2', qty: 1, price: 5 }], shopId: testShopId })).status === 409)
+  check('admin order rejects unknown product (409)', (await owner.post('/api/admin/orders', { items: [{ id: 'no-such-item', qty: 1, price: 5 }], shopId: testShopId })).status === 409)
 
   for (const id of createdIds) await owner.del(`/api/admin/orders/${id}`)
+  await owner.del(`/api/admin/shops/${testShopId}`)
 }
 
 section('Shop Classification: CRUD, auto-classify new orders, Move existing bills safely')

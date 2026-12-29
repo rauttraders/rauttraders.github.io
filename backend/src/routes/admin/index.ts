@@ -234,21 +234,22 @@ adminRoutes.get('/orders/since', async (c) => {
   return c.json(await listOrdersSince(c.env.DB, new Date(parsed).toISOString()))
 })
 
-// Phase-4: manual / admin order creation (supports optional admin-only per-line unit price overrides and shop classification).
+// Phase-4: manual / admin order creation (supports optional admin-only per-line unit price overrides and REQUIRED shop classification).
 adminRoutes.post('/orders', async (c) => {
   const b = await bodyOf(c)
   const lines = cleanAdminOrderLines(b.items)
-  const customer = cleanOrderCustomer(b.customer)
-  let shopId: string | null = null
-  if (b.shopId !== undefined && b.shopId !== null && b.shopId !== '') {
-    shopId = cleanId(b.shopId, 'shop')
-    const shop = await findShopById(c.env.DB, shopId)
-    if (!shop) throw new HttpError(400, 'Selected shop was not found. Please pick a valid shop.')
+  if (typeof b.shopId !== 'string' || !b.shopId.trim()) {
+    throw new HttpError(400, 'Please select or add a shop name before placing the order.')
   }
+  const shopId = cleanId(b.shopId, 'shop')
+  const shop = await findShopById(c.env.DB, shopId)
+  if (!shop) throw new HttpError(400, 'Selected shop was not found. Please pick a valid shop.')
+  const rawCustomer = cleanOrderCustomer(b.customer)
+  const customer = rawCustomer?.shopName ? rawCustomer : { ...(rawCustomer ?? {}), shopName: shop.name }
   const placed = await placeAdminOrder(c.env.DB, lines, customer, shopId)
   const auditDetail = placed.overrideCount > 0 ? `${placed.id} (${placed.overrideCount} price adj.)` : placed.id
   await audit(c.env.DB, c.get('admin').username, 'order.manual', auditDetail)
-  return c.json({ id: placed.id, total: placed.total, createdAt: placed.createdAt, items: placed.items, ...(customer ? { customer } : {}), ...(shopId ? { shopId } : {}) }, 201)
+  return c.json({ id: placed.id, total: placed.total, createdAt: placed.createdAt, items: placed.items, customer, shopId }, 201)
 })
 
 // Bulk-move multiple existing orders to one shop classification (updates ONLY orders.shop_id).

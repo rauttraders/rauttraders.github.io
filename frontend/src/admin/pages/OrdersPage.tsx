@@ -263,6 +263,7 @@ export default function OrdersPage() {
   const [manualName, setManualName] = useState('')
   const [manualShopId, setManualShopId] = useState('')
   const [manualShopName, setManualShopName] = useState('')
+  const [manualShopErr, setManualShopErr] = useState('')
   const [manualPhone, setManualPhone] = useState('')
   const [manualEmail, setManualEmail] = useState('')
   const [manualBusy, setManualBusy] = useState(false)
@@ -307,6 +308,12 @@ export default function OrdersPage() {
       toast.error('Select at least one product and quantity.')
       return
     }
+    if (!manualShopId) {
+      setManualShopErr(ta('shopRequiredForOrder'))
+      toast.error(ta('shopRequiredForOrder'))
+      return
+    }
+    setManualShopErr('')
     setManualBusy(true)
     try {
       const customer =
@@ -323,6 +330,7 @@ export default function OrdersPage() {
       setManualName('')
       setManualShopId('')
       setManualShopName('')
+      setManualShopErr('')
       setManualPhone('')
       setManualEmail('')
       setShowManual(false)
@@ -586,17 +594,30 @@ export default function OrdersPage() {
             <button type="button" onClick={() => setManualItems((list) => [...list, { id: '', qty: 1 }])} className="w-fit cursor-pointer border-0 bg-transparent p-0 text-xs font-semibold text-brand hover:underline">{ta('addAnotherItem')}</button>
           </div>
           <div className="mt-4 grid grid-cols-2 gap-2.5 max-sm:grid-cols-1">
+            <div className="col-span-2 max-sm:col-span-1">
+              <span className="mb-1 block text-[12px] font-bold text-ink">
+                {ta('shopNameLabel')} <span className="text-[#c62f2c]" aria-hidden>*</span>
+              </span>
+              <ShopSelect
+                value={manualShopId}
+                allowEmpty={false}
+                invalid={!!manualShopErr}
+                onChange={(shop) => {
+                  setManualShopId(shop?.id ?? '')
+                  setManualShopName(shop?.name ?? '')
+                  if (manualShopErr) setManualShopErr('')
+                }}
+                ariaLabel={ta('shopNameLabel')}
+              />
+              {manualShopErr && (
+                <p role="alert" className="m-0 mt-1 text-[11.5px] font-semibold text-[#c62f2c]">
+                  {manualShopErr}
+                </p>
+              )}
+            </div>
             <input value={manualName} onChange={(e) => setManualName(e.target.value)} placeholder={ta('custNameOpt')} className="h-10 rounded-xl border border-line bg-[#fafafa] px-3 text-[13px] text-ink dark:bg-[#2a2b30]" />
-            <ShopSelect
-              value={manualShopId}
-              onChange={(shop) => {
-                setManualShopId(shop?.id ?? '')
-                setManualShopName(shop?.name ?? '')
-              }}
-              ariaLabel={ta('shopNameLabel')}
-            />
             <input value={manualPhone} onChange={(e) => setManualPhone(e.target.value)} placeholder={ta('custPhoneOpt')} className="h-10 rounded-xl border border-line bg-[#fafafa] px-3 text-[13px] text-ink dark:bg-[#2a2b30]" />
-            <input value={manualEmail} onChange={(e) => setManualEmail(e.target.value)} placeholder={ta('custEmailOpt')} className="h-10 rounded-xl border border-line bg-[#fafafa] px-3 text-[13px] text-ink dark:bg-[#2a2b30]" />
+            <input value={manualEmail} onChange={(e) => setManualEmail(e.target.value)} placeholder={ta('custEmailOpt')} className="col-span-2 h-10 rounded-xl border border-line bg-[#fafafa] px-3 text-[13px] text-ink dark:bg-[#2a2b30] max-sm:col-span-1" />
           </div>
           <div className="mt-4 flex justify-end">
             <button type="submit" disabled={manualBusy} className={btnPrimary}>{manualBusy ? ta('savingOrder') : ta('saveOrderBtn')}</button>

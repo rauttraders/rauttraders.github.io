@@ -119,7 +119,7 @@ export default function CreateOrderPage() {
   const [custShopName, setCustShopName] = useState('')
   const [custPhone, setCustPhone] = useState('')
   const [custEmail, setCustEmail] = useState('')
-  const [custErrors, setCustErrors] = useState<{ phone?: string; email?: string }>({})
+  const [custErrors, setCustErrors] = useState<{ shop?: string; phone?: string; email?: string }>({})
   const [submitting, setSubmitting] = useState(false)
   const [placedOrder, setPlacedOrder] = useState<Order | null>(null)
   const [receiptOpen, setReceiptOpen] = useState(false)
@@ -269,12 +269,14 @@ export default function CreateOrderPage() {
     }
     const phone = custPhone.trim()
     const email = custEmail.trim()
-    const errs: { phone?: string; email?: string } = {}
+    const errs: { shop?: string; phone?: string; email?: string } = {}
+    if (!custShopId) errs.shop = ta('shopRequiredForOrder')
     if (phone && phone.replace(/\D/g, '').length < 7) errs.phone = ta('coInvalidPhone')
     if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errs.email = ta('coInvalidEmail')
     setCustErrors(errs)
-    if (errs.phone || errs.email) {
-      toast.error(errs.phone || errs.email || '')
+    if (errs.shop || errs.phone || errs.email) {
+      if (errs.phone || errs.email) setShowCustomer(true)
+      toast.error(errs.shop || errs.phone || errs.email || '')
       return
     }
 
@@ -609,8 +611,31 @@ export default function CreateOrderPage() {
                 {ta('coOnlyThisOrderNote')}
               </p>
 
-              {/* Optional Customer Details */}
+              {/* Required Shop Classification */}
               <div className="mt-4">
+                <span className="mb-1.5 block text-[12px] font-bold text-ink">
+                  {ta('shopNameLabel')} <span className="text-[#c62f2c]" aria-hidden>*</span>
+                </span>
+                <ShopSelect
+                  value={custShopId}
+                  allowEmpty={false}
+                  invalid={!!custErrors.shop}
+                  onChange={(shop) => {
+                    setCustShopId(shop?.id ?? '')
+                    setCustShopName(shop?.name ?? '')
+                    if (custErrors.shop) setCustErrors((prev) => ({ ...prev, shop: undefined }))
+                  }}
+                  ariaLabel={ta('shopNameLabel')}
+                />
+                {custErrors.shop && (
+                  <p role="alert" className="m-0 mt-1 text-[11.5px] font-semibold text-[#c62f2c]">
+                    {custErrors.shop}
+                  </p>
+                )}
+              </div>
+
+              {/* Optional Customer Details */}
+              <div className="mt-3">
                 <button
                   type="button"
                   aria-expanded={showCustomer}
@@ -626,14 +651,6 @@ export default function CreateOrderPage() {
                 {showCustomer && (
                   <div className="mt-2.5 flex flex-col gap-2">
                     <input value={custName} onChange={(e) => setCustName(e.target.value)} placeholder={ta('custNameOpt')} className={inputCls} />
-                    <ShopSelect
-                      value={custShopId}
-                      onChange={(shop) => {
-                        setCustShopId(shop?.id ?? '')
-                        setCustShopName(shop?.name ?? '')
-                      }}
-                      ariaLabel={ta('shopNameLabel')}
-                    />
                     <div>
                       <input
                         value={custPhone}

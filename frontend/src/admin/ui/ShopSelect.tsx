@@ -20,6 +20,10 @@ interface ShopSelectProps {
   className?: string
   /** Label for the blank option (defaults to "None / Unassigned"). */
   emptyLabel?: string
+  /** Set false when selecting a shop is mandatory (hides the Unassigned option). */
+  allowEmpty?: boolean
+  /** Highlight trigger border in error state. */
+  invalid?: boolean
 }
 
 /**
@@ -34,6 +38,8 @@ export default function ShopSelect({
   ariaLabel,
   className = '',
   emptyLabel,
+  allowEmpty = true,
+  invalid = false,
 }: ShopSelectProps) {
   const { shops } = useStore()
   const { ta } = useAdminI18n()
@@ -70,7 +76,11 @@ export default function ShopSelect({
         aria-label={ariaLabel ?? ta('selectShopPlaceholder')}
         onClick={toggle}
         className={`flex h-10 w-full cursor-pointer items-center justify-between gap-2 rounded-xl border bg-[#fafafa] px-3 text-left text-[13px] outline-none transition-all dark:bg-[#2a2b30] ${
-          open ? 'border-brand shadow-[0_0_0_3px_rgba(239,83,80,0.15)]' : 'border-line hover:border-brand/60'
+          open
+            ? 'border-brand shadow-[0_0_0_3px_rgba(239,83,80,0.15)]'
+            : invalid
+              ? 'border-[#c62f2c] shadow-[0_0_0_2px_rgba(198,47,44,0.12)]'
+              : 'border-line hover:border-brand/60'
         } ${selected ? 'font-semibold text-ink' : 'text-muted'} ${className}`}
       >
         <span className="flex min-w-0 items-center gap-2">
@@ -116,20 +126,22 @@ export default function ShopSelect({
             )}
 
             <div className="flex-1 overflow-y-auto p-1.5">
-              <button
-                type="button"
-                role="option"
-                aria-selected={!selected}
-                onClick={() => pick(null)}
-                className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border-0 px-2.5 py-2 text-left text-[12.5px] transition-colors ${
-                  !selected
-                    ? 'bg-brand/10 font-bold text-brand dark:bg-brand/20'
-                    : 'bg-transparent font-medium text-muted hover:bg-black/5 dark:hover:bg-white/10'
-                }`}
-              >
-                <span className="truncate">{emptyLabel ?? ta('unassignedOption')}</span>
-                {!selected && <Check size={14} aria-hidden className="shrink-0 text-brand" />}
-              </button>
+              {allowEmpty && (
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={!selected}
+                  onClick={() => pick(null)}
+                  className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border-0 px-2.5 py-2 text-left text-[12.5px] transition-colors ${
+                    !selected
+                      ? 'bg-brand/10 font-bold text-brand dark:bg-brand/20'
+                      : 'bg-transparent font-medium text-muted hover:bg-black/5 dark:hover:bg-white/10'
+                  }`}
+                >
+                  <span className="truncate">{emptyLabel ?? ta('unassignedOption')}</span>
+                  {!selected && <Check size={14} aria-hidden className="shrink-0 text-brand" />}
+                </button>
+              )}
 
               {filtered.map((shop) => {
                 const active = shop.id === value
