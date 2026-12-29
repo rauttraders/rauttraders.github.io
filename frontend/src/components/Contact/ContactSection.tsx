@@ -83,8 +83,8 @@ export default function ContactSection() {
                   <h3 className="m-0 text-[18px] font-bold text-ink">{t('messageSent')}</h3>
                   <p className="m-0 mt-2 text-[14px] text-muted">{t('messageSentSub')}</p>
                 </div>
-                <button type="button" onClick={reset} className="mt-2 flex h-11 items-center gap-2 rounded-full bg-brand px-6 text-sm font-semibold text-white shadow-[0_4px_12px_rgba(239,83,80,0.3)] transition-all hover:bg-brand-hover">
-                  <RotateCcw size={15} aria-hidden /> {t('sendAnother')}
+                <button type="button" onClick={reset} className="mt-2 flex h-11 cursor-pointer items-center gap-2 rounded-full border-0 bg-brand px-6 text-sm font-semibold text-white shadow-[0_4px_12px_rgba(239,83,80,0.3)] transition-all hover:bg-brand-hover">
+                  {t('sendAnother')} <span aria-hidden className="h-4 w-px shrink-0 bg-white/50" /> <RotateCcw size={15} aria-hidden />
                 </button>
               </div>
             ) : (

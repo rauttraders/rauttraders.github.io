@@ -120,25 +120,24 @@ function MessageCard({
             <button
               type="button"
               onClick={() => onMarkRead(msg.id)}
-              className="flex h-7 items-center gap-1.5 rounded-lg border border-[#d8d8df] bg-white px-2.5 text-[12px] font-semibold text-ink transition-colors hover:bg-brand/5 hover:border-brand/40 dark:border-[#55565d] dark:bg-[#34353a] dark:hover:bg-brand/10"
+              className="flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-[#d8d8df] bg-white px-2.5 text-[12px] font-semibold text-ink transition-colors hover:border-brand/40 hover:bg-brand/5 dark:border-[#55565d] dark:bg-[#34353a] dark:hover:bg-brand/10"
             >
-              <CheckCheck size={13} aria-hidden /> {ta('markRead')}
+              {ta('markRead')} <span aria-hidden className="h-3.5 w-px shrink-0 bg-current opacity-30" /> <CheckCheck size={13} aria-hidden />
             </button>
           )}
           <button
             type="button"
             onClick={() => onArchive(msg.id, !showArchived ? true : false)}
-            className="flex h-7 items-center gap-1.5 rounded-lg border border-[#d8d8df] bg-white px-2.5 text-[12px] font-semibold text-ink transition-colors hover:bg-brand/5 hover:border-brand/40 dark:border-[#55565d] dark:bg-[#34353a] dark:hover:bg-brand/10"
+            className="flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-[#d8d8df] bg-white px-2.5 text-[12px] font-semibold text-ink transition-colors hover:border-brand/40 hover:bg-brand/5 dark:border-[#55565d] dark:bg-[#34353a] dark:hover:bg-brand/10"
           >
-            {showArchived ? <ArchiveRestore size={13} aria-hidden /> : <Archive size={13} aria-hidden />}
-            {showArchived ? ta('restoreBtn') : ta('archiveBtn')}
+            {showArchived ? ta('restoreBtn') : ta('archiveBtn')} <span aria-hidden className="h-3.5 w-px shrink-0 bg-current opacity-30" /> {showArchived ? <ArchiveRestore size={13} aria-hidden /> : <Archive size={13} aria-hidden />}
           </button>
           <button
             type="button"
             onClick={() => onDelete(msg.id)}
-            className="flex h-7 items-center gap-1.5 rounded-lg border border-transparent px-2.5 text-[12px] font-semibold text-[#c62f2c] transition-colors hover:bg-[#fdeaea] dark:text-[#ff8a87] dark:hover:bg-[#4a2f2f]"
+            className="flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-transparent px-2.5 text-[12px] font-semibold text-[#c62f2c] transition-colors hover:bg-[#fdeaea] dark:text-[#ff8a87] dark:hover:bg-[#4a2f2f]"
           >
-            <Trash2 size={13} aria-hidden /> {ta('deleteBtn')}
+            {ta('deleteBtn')} <span aria-hidden className="h-3.5 w-px shrink-0 bg-current opacity-30" /> <Trash2 size={13} aria-hidden />
           </button>
           <span className="ml-auto text-[11px] text-muted">#{msg.id}</span>
         </div>

@@ -35,7 +35,7 @@ export default function WhatsAppBar() {
           disabled={itemCount === 0}
           className="flex h-12 cursor-pointer items-center gap-2 rounded-[28px] border-0 bg-brand px-6 text-sm font-semibold uppercase text-white shadow-[0_4px_12px_rgba(239,83,80,0.35)] transition-colors hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-50 max-sm:px-4 max-sm:text-xs"
         >
-          <MessageCircle size={18} aria-hidden /> Send order on WhatsApp
+          Send order on WhatsApp <span aria-hidden className="h-5 w-px shrink-0 bg-white/50" /> <MessageCircle size={18} aria-hidden />
         </button>
       </div>
     </div>

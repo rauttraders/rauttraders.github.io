@@ -71,7 +71,7 @@ export default function AuthLayout({
             to={backTo}
             className="flex shrink-0 items-center gap-2 rounded-full bg-white/85 px-4 py-2 text-[13px] font-semibold text-ink no-underline shadow-sm backdrop-blur transition-colors hover:text-brand dark:bg-[#34353a]/85 max-md:px-3 max-md:py-1.5 max-md:text-xs"
           >
-            <ArrowLeft size={15} aria-hidden /> {backLabel}
+            {backLabel} <span aria-hidden className="h-3.5 w-px shrink-0 bg-current opacity-30" /> <ArrowLeft size={15} aria-hidden />
           </Link>
           {topRight}
         </div>

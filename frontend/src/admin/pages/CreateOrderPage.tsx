@@ -377,7 +377,7 @@ export default function CreateOrderPage() {
       <div className="mx-auto flex max-w-[1140px] flex-col gap-5 pb-10 max-md:gap-3.5">
         <div className="flex flex-wrap items-center gap-3 max-md:justify-between max-md:gap-2.5">
           <button type="button" onClick={() => setView('browse')} className={`${btnSoft} max-md:order-1`}>
-            <ArrowLeft size={15} aria-hidden /> {ta('coBackToProducts')}
+            {ta('coBackToProducts')} <span aria-hidden className="h-4 w-px shrink-0 bg-current opacity-30" /> <ArrowLeft size={15} aria-hidden />
           </button>
           {basketRows.length > 0 && (
             <button
@@ -546,9 +546,9 @@ export default function CreateOrderPage() {
                           <button
                             type="button"
                             onClick={() => resetPrice(product.id)}
-                            className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-full border border-line bg-white px-2.5 text-[11.5px] font-semibold text-muted transition-colors hover:border-brand hover:text-brand dark:bg-[#2b2c30]"
+                            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-line bg-white px-2.5 text-[11.5px] font-semibold text-muted transition-colors hover:border-brand hover:text-brand dark:bg-[#2b2c30]"
                           >
-                            <RotateCcw size={12} aria-hidden /> {ta('coResetPrice')}
+                            {ta('coResetPrice')} <span aria-hidden className="h-3 w-px shrink-0 bg-current opacity-30" /> <RotateCcw size={12} aria-hidden />
                           </button>
                         )}
                       </div>

@@ -203,7 +203,7 @@ export default function AdminLayout() {
 
         <div className="shrink-0 border-t border-[#ececf0] p-3 dark:border-[#45464c]">
           <Link to="/" className="flex h-10 items-center justify-center gap-2 rounded-xl bg-brand/10 text-[13px] font-semibold text-brand no-underline transition-colors hover:bg-brand hover:text-white dark:bg-brand/20">
-            <ExternalLink size={15} aria-hidden /> {ta('viewStore')}
+            {ta('viewStore')} <span aria-hidden className="h-4 w-px shrink-0 bg-current opacity-30" /> <ExternalLink size={15} aria-hidden />
           </Link>
         </div>
       </aside>

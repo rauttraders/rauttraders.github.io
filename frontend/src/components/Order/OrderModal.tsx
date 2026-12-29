@@ -356,7 +356,7 @@ export default function OrderModal({ items, onClose, onOrderPlaced, onSent }: Or
                 onClick={() => void retrySaveOrder(true)}
                 className="flex h-10 cursor-pointer items-center justify-center gap-2 rounded-full border border-[#8a5a00]/30 bg-[#fdf0d5] text-[13px] font-semibold text-[#8a5a00] transition-colors hover:bg-[#fae4b8] disabled:opacity-60 dark:border-[#f0c56b]/30 dark:bg-[#4a3a16] dark:text-[#f0c56b]"
               >
-                {retrying ? t('retrying') : t('retrySaving')} <RefreshCw size={14} className={retrying ? 'animate-spin' : ''} aria-hidden />
+                {retrying ? t('retrying') : t('retrySaving')} <span aria-hidden className="h-4 w-px shrink-0 bg-current opacity-30" /> <RefreshCw size={14} className={retrying ? 'animate-spin' : ''} aria-hidden />
               </button>
             )}
             <p className="m-0 text-[11.5px] leading-snug text-muted">{t('laptopTip')} {formatIndiaPhone(settings.business.phone)}</p>

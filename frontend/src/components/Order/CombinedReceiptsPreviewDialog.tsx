@@ -61,7 +61,7 @@ export default function CombinedReceiptsPreviewDialog({ preview, onClose, onDown
               className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border-0 bg-black/5 px-3.5 text-[12.5px] font-semibold text-[#222] transition-colors hover:bg-black/10 dark:bg-white/10 dark:text-[#f3f3f3] dark:hover:bg-white/20 max-sm:h-8 max-sm:px-2.5 max-sm:text-[12px]"
               title={ta('printBtn')}
             >
-              <Printer size={14} aria-hidden /> <span className="max-sm:hidden">{ta('printBtn')}</span>
+              <span className="max-sm:hidden">{ta('printBtn')}</span> <span aria-hidden className="h-4 w-px shrink-0 bg-current opacity-30 max-sm:hidden" /> <Printer size={14} aria-hidden />
             </button>
             <button
               type="button"
