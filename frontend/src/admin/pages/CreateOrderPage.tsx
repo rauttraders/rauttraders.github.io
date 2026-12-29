@@ -36,7 +36,8 @@ import {
   formatRoundOff,
   toPaise,
 } from '../../lib/format'
-import { receiptDisplayPhone } from '../../lib/receiptPdf'
+import { downloadPdfFile, generateReceiptPdfFile, receiptDisplayPhone } from '../../lib/receiptPdf'
+import { whatsappUrl, whatsappWebUrl } from '../../lib/links'
 import { buildBasketMessage } from '../../lib/order'
 import { MAX_PRICE } from '../../lib/validation'
 import { useStore } from '../../store/StoreContext'
@@ -106,7 +107,7 @@ const inputCls =
 export default function CreateOrderPage() {
   const navigate = useNavigate()
   const { products, brands, categories, settings, offline, createAdminOrder } = useStore()
-  const { ta } = useAdminI18n()
+  const { ta, language } = useAdminI18n()
   const confirm = useConfirm()
   const toast = useToast()
 
@@ -128,6 +129,7 @@ export default function CreateOrderPage() {
   const [placedOrder, setPlacedOrder] = useState<Order | null>(null)
   const [receiptOpen, setReceiptOpen] = useState(false)
   const [copiedMsg, setCopiedMsg] = useState(false)
+  const [sharingWa, setSharingWa] = useState(false)
 
   useEffect(() => {
     try {
@@ -298,6 +300,8 @@ export default function CreateOrderPage() {
         : undefined
 
     setSubmitting(true)
+    // Open WhatsApp tab inside the tap gesture so browsers don't block it; redirect once the order is saved.
+    const tab = window.open('', '_blank')
     try {
       const created = await createAdminOrder({
         items: basketRows.map((r) =>
@@ -306,6 +310,26 @@ export default function CreateOrderPage() {
         customer,
         ...(custShopId ? { shopId: custShopId } : {}),
       })
+      const mrpById = new Map(products.map((p) => [p.id, p.mrp]))
+      const autoText = buildBasketMessage(
+        created.items.map((i) => ({
+          id: i.id,
+          name: i.name,
+          company: i.company,
+          size: i.size,
+          price: i.price,
+          qty: i.qty,
+          mrp: mrpById.get(i.id),
+        })),
+        settings.business,
+        settings.whatsapp,
+        created.id,
+        new Date(created.createdAt),
+        created.customer,
+      )
+      const autoWaUrl = whatsappUrl(settings, autoText)
+      if (tab && !tab.closed) tab.location.href = autoWaUrl
+
       setPlacedOrder(created)
       setCart(emptyDraft())
       setCustName('')
@@ -315,6 +339,7 @@ export default function CreateOrderPage() {
       setCustEmail('')
       setCustErrors({})
     } catch (err) {
+      tab?.close()
       toast.error((err as Error).message || 'Could not place order')
     } finally {
       setSubmitting(false)
@@ -349,12 +374,41 @@ export default function CreateOrderPage() {
       new Date(placedOrder.createdAt),
       placedOrder.customer,
     )
-    const rawDigits = (placedOrder.customer?.phone ?? '').replace(/\D/g, '')
-    const targetPhone = rawDigits ? (rawDigits.length === 10 ? `91${rawDigits}` : rawDigits) : ''
-    const waUrl = `https://wa.me/${targetPhone}?text=${encodeURIComponent(waText)}`
-    const waWebUrl = targetPhone
-      ? `https://web.whatsapp.com/send?phone=${targetPhone}&text=${encodeURIComponent(waText)}`
-      : `https://web.whatsapp.com/send?text=${encodeURIComponent(waText)}`
+    const waUrl = whatsappUrl(settings, waText)
+    const waWebUrl = whatsappWebUrl(settings, waText)
+
+    const sharePdfToWhatsApp = async () => {
+      if (sharingWa) return
+      setSharingWa(true)
+      try {
+        const file = await generateReceiptPdfFile(
+          placedOrder,
+          {
+            businessName: settings.business.name,
+            businessPhone: receiptDisplayPhone(settings.business),
+            businessAddress: settings.business.address,
+          },
+          language,
+        )
+        if (typeof navigator.share === 'function' && navigator.canShare?.({ files: [file] })) {
+          await navigator.share({
+            files: [file],
+            title: `Receipt ${placedOrder.id}`,
+            text: waText,
+          })
+          return
+        }
+        downloadPdfFile(file)
+        toast.info(`Downloaded ${file.name} — attach it in WhatsApp`)
+        window.open(waUrl, '_blank', 'noopener,noreferrer')
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return
+        toast.error('Could not prepare PDF receipt. Opening WhatsApp message instead.')
+        window.open(waUrl, '_blank', 'noopener,noreferrer')
+      } finally {
+        setSharingWa(false)
+      }
+    }
 
     const copyWaMessage = async () => {
       try {
@@ -409,14 +463,14 @@ export default function CreateOrderPage() {
           </dl>
 
           <div className="mt-5 flex flex-col gap-2.5">
-            <a
-              href={waUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex h-[46px] w-full items-center justify-center gap-2 rounded-full bg-[#25D366] text-sm font-semibold text-white no-underline shadow-[0_4px_12px_rgba(37,211,102,0.35)] transition-colors hover:bg-[#1ebe5d]"
+            <button
+              type="button"
+              disabled={sharingWa}
+              onClick={() => void sharePdfToWhatsApp()}
+              className="flex h-[46px] w-full cursor-pointer items-center justify-center gap-2 rounded-full border-0 bg-[#25D366] text-sm font-semibold text-white shadow-[0_4px_12px_rgba(37,211,102,0.35)] transition-colors hover:bg-[#1ebe5d] disabled:cursor-wait disabled:opacity-60"
             >
-              {ta('coSendWhatsApp')} <span aria-hidden className="h-4 w-px shrink-0 bg-white/50" /> <MessageCircle size={16} aria-hidden />
-            </a>
+              {sharingWa ? ta('preparingPdf') : ta('coSendWhatsApp')} <span aria-hidden className="h-4 w-px shrink-0 bg-white/50" /> <MessageCircle size={16} aria-hidden />
+            </button>
             <div className="grid grid-cols-2 gap-2.5">
               <a
                 href={waWebUrl}
