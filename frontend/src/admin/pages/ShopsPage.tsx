@@ -1,6 +1,6 @@
 import { ArrowLeft, CalendarClock, Check, Download, Eye, FolderInput, FolderOpen, IndianRupee, MessageCircle, Pencil, Plus, ReceiptText, Search, ShoppingBag, Store, Trash2 } from 'lucide-react'
-import { useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useEffect, useMemo, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import CombinedReceiptsPreviewDialog from '../../components/Order/CombinedReceiptsPreviewDialog'
 import ReceiptDialog from '../../components/Order/ReceiptDialog'
 import { useConfirm, useNotice } from '../../components/ui/ConfirmDialog'
@@ -43,9 +43,10 @@ export default function ShopsPage() {
   const notice = useNotice()
   const toast = useToast()
 
+  const [searchParams, setSearchParams] = useSearchParams()
+  const activeShopId = searchParams.get('shop')
   const [query, setQuery] = useState('')
   const [orderQuery, setOrderQuery] = useState('')
-  const [activeShopId, setActiveShopId] = useState<string | null>(null)
   const [shopModal, setShopModal] = useState<{ open: boolean; shop: Shop | null }>({ open: false, shop: null })
   const [openOrderId, setOpenOrderId] = useState<string | null>(null)
   const [movingOrder, setMovingOrder] = useState<Order | null>(null)
@@ -228,18 +229,29 @@ export default function ShopsPage() {
     if (!ok) return
     try {
       await deleteShop(s.id)
-      if (activeShopId === s.id) setActiveShopId(null)
+      if (activeShopId === s.id) closeShop()
     } catch (err) {
       toast.error((err as Error).message || 'Could not delete shop')
     }
   }
 
   const openShop = (id: string) => {
-    setActiveShopId(id)
+    setSearchParams({ shop: id })
     setOrderQuery('')
     setOpenOrderId(null)
     setSelectedIds(new Set())
   }
+
+  const closeShop = () => {
+    setSearchParams({})
+    setOrderQuery('')
+    setOpenOrderId(null)
+    setSelectedIds(new Set())
+  }
+
+  useEffect(() => {
+    window.scrollTo(0, 0)
+  }, [activeShopId])
 
   // ── Shop-Wise Order Details View ───────────────────────────────────────────
   if (activeShopId) {
@@ -284,20 +296,18 @@ export default function ShopsPage() {
           />
         )}
 
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <button type="button" onClick={() => setActiveShopId(null)} className={btnSoft}>
+        <div className="sticky top-[62px] z-20 flex items-center justify-between gap-2.5 rounded-2xl border border-[#ececf0] bg-[#f4f4f7]/95 px-2.5 py-2 shadow-sm backdrop-blur-md dark:border-[#45464c] dark:bg-[#26272b]/95 lg:top-[72px]">
+          <button type="button" onClick={closeShop} className={`${btnSoft} shrink-0 whitespace-nowrap`}>
             {ta('backToShops')} <span aria-hidden className="h-4 w-px shrink-0 bg-current opacity-30" /> <ArrowLeft size={15} aria-hidden />
           </button>
           {activeShop && (
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setShopModal({ open: true, shop: activeShop })}
-                className={btnSoft}
-              >
-                {ta('editBtn')} <span aria-hidden className="h-4 w-px shrink-0 bg-current opacity-30" /> <Pencil size={14} aria-hidden />
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => setShopModal({ open: true, shop: activeShop })}
+              className={`${btnSoft} shrink-0 whitespace-nowrap`}
+            >
+              {ta('editBtn')} <span aria-hidden className="h-4 w-px shrink-0 bg-current opacity-30" /> <Pencil size={14} aria-hidden />
+            </button>
           )}
         </div>
 

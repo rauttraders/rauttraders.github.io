@@ -2,8 +2,11 @@ import {
   ArrowLeft,
   CheckCircle2,
   ChevronDown,
+  Copy,
   Eye,
+  Globe,
   LayoutGrid,
+  MessageCircle,
   Minus,
   Pencil,
   Plus,
@@ -34,6 +37,7 @@ import {
   toPaise,
 } from '../../lib/format'
 import { receiptDisplayPhone } from '../../lib/receiptPdf'
+import { buildBasketMessage } from '../../lib/order'
 import { MAX_PRICE } from '../../lib/validation'
 import { useStore } from '../../store/StoreContext'
 import type { Order, OrderCustomerInfo, Product } from '../../store/types'
@@ -123,6 +127,7 @@ export default function CreateOrderPage() {
   const [submitting, setSubmitting] = useState(false)
   const [placedOrder, setPlacedOrder] = useState<Order | null>(null)
   const [receiptOpen, setReceiptOpen] = useState(false)
+  const [copiedMsg, setCopiedMsg] = useState(false)
 
   useEffect(() => {
     try {
@@ -319,12 +324,54 @@ export default function CreateOrderPage() {
   const startNewOrder = () => {
     setPlacedOrder(null)
     setReceiptOpen(false)
+    setCopiedMsg(false)
     setView('browse')
   }
 
   // ── Confirmation state after order is placed ───────────────────────────────
   if (placedOrder) {
     const placedUnits = placedOrder.items.reduce((s, i) => s + i.qty, 0)
+    const mrpById = new Map(products.map((p) => [p.id, p.mrp]))
+    const msgItems = placedOrder.items.map((i) => ({
+      id: i.id,
+      name: i.name,
+      company: i.company,
+      size: i.size,
+      price: i.price,
+      qty: i.qty,
+      mrp: mrpById.get(i.id),
+    }))
+    const waText = buildBasketMessage(
+      msgItems,
+      settings.business,
+      settings.whatsapp,
+      placedOrder.id,
+      new Date(placedOrder.createdAt),
+      placedOrder.customer,
+    )
+    const rawDigits = (placedOrder.customer?.phone ?? '').replace(/\D/g, '')
+    const targetPhone = rawDigits ? (rawDigits.length === 10 ? `91${rawDigits}` : rawDigits) : ''
+    const waUrl = `https://wa.me/${targetPhone}?text=${encodeURIComponent(waText)}`
+    const waWebUrl = targetPhone
+      ? `https://web.whatsapp.com/send?phone=${targetPhone}&text=${encodeURIComponent(waText)}`
+      : `https://web.whatsapp.com/send?text=${encodeURIComponent(waText)}`
+
+    const copyWaMessage = async () => {
+      try {
+        await navigator.clipboard.writeText(waText)
+      } catch {
+        const el = document.createElement('textarea')
+        el.value = waText
+        document.body.appendChild(el)
+        el.select()
+        document.execCommand('copy')
+        el.remove()
+      }
+      setCopiedMsg(true)
+      toast.success(`Order ${placedOrder.id} copied`)
+      setTimeout(() => setCopiedMsg(false), 2500)
+    }
+
     return (
       <div className="mx-auto max-w-[560px] py-4">
         {receiptOpen && <ReceiptDialog order={placedOrder} onClose={() => setReceiptOpen(false)} />}
@@ -361,16 +408,39 @@ export default function CreateOrderPage() {
             </div>
           </dl>
 
-          <div className="mt-5 flex flex-wrap justify-center gap-2.5">
-            <button type="button" onClick={() => void handleOpenReceipt()} className={btnPrimary}>
-              {ta('coViewReceipt')} <span aria-hidden className="h-4 w-px bg-white/40" /> <ReceiptText size={15} aria-hidden />
+          <div className="mt-5 flex flex-col gap-2.5">
+            <a
+              href={waUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex h-[46px] w-full items-center justify-center gap-2 rounded-full bg-[#25D366] text-sm font-semibold text-white no-underline shadow-[0_4px_12px_rgba(37,211,102,0.35)] transition-colors hover:bg-[#1ebe5d]"
+            >
+              {ta('coSendWhatsApp')} <span aria-hidden className="h-4 w-px shrink-0 bg-white/50" /> <MessageCircle size={16} aria-hidden />
+            </a>
+            <div className="grid grid-cols-2 gap-2.5">
+              <a
+                href={waWebUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={`${btnSoft} !px-3 no-underline`}
+              >
+                {ta('coWhatsAppWeb')} <span aria-hidden className="h-4 w-px shrink-0 bg-current opacity-30" /> <Globe size={14} aria-hidden />
+              </a>
+              <button type="button" onClick={() => void copyWaMessage()} className={`${btnSoft} !px-3`}>
+                {copiedMsg ? ta('copiedTick') : ta('copyOrderBtn')} <span aria-hidden className="h-4 w-px shrink-0 bg-current opacity-30" /> <Copy size={14} aria-hidden />
+              </button>
+            </div>
+            <button type="button" onClick={() => void handleOpenReceipt()} className={`${btnPrimary} w-full`}>
+              {ta('coViewReceipt')} <span aria-hidden className="h-4 w-px shrink-0 bg-white/40" /> <ReceiptText size={15} aria-hidden />
             </button>
-            <button type="button" onClick={startNewOrder} className={btnSoft}>
-              {ta('coNewOrder')} <span aria-hidden className="h-4 w-px bg-current opacity-30" /> <ShoppingCart size={15} aria-hidden />
-            </button>
-            <button type="button" onClick={() => navigate('/admin/orders')} className={btnSoft}>
-              {ta('coGoToOrders')}
-            </button>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button type="button" onClick={startNewOrder} className={`${btnSoft} !px-3`}>
+                {ta('coNewOrder')} <span aria-hidden className="h-4 w-px shrink-0 bg-current opacity-30" /> <ShoppingCart size={15} aria-hidden />
+              </button>
+              <button type="button" onClick={() => navigate('/admin/orders')} className={`${btnSoft} !px-3`}>
+                {ta('coGoToOrders')}
+              </button>
+            </div>
           </div>
         </Card>
       </div>

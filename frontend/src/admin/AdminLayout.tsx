@@ -34,21 +34,6 @@ function useUnreadCount(authed: boolean | null): number {
   return count
 }
 
-const BACKUP_KEY = 'rt-last-backup'
-const BACKUP_REMIND_DAYS = 14
-
-function isBackupOverdue(): boolean {
-  try {
-    const raw = localStorage.getItem(BACKUP_KEY)
-    if (!raw) return true
-    const ts = Date.parse(raw)
-    if (Number.isNaN(ts)) return true
-    return Date.now() - ts > BACKUP_REMIND_DAYS * 24 * 60 * 60 * 1000
-  } catch {
-    return false
-  }
-}
-
 interface Item { to: string; key: AdminTranslationKey; Icon: LucideIcon; end?: boolean }
 const GROUPS: { key: AdminTranslationKey; items: Item[] }[] = [
   { key: 'groupOverview', items: [{ to: '/admin', key: 'navDashboard', Icon: LayoutDashboard, end: true }, { to: '/admin/inbox', key: 'navInbox', Icon: Inbox }] },
@@ -63,8 +48,6 @@ export default function AdminLayout() {
   const { authed, logout, profile, username, prefs, usingDefaults } = useAuth()
   const { settings, saveError, saving, ready, newOrders, offline, retryLoad, retrySave } = useStore()
   const { ta } = useAdminI18n()
-  const [backupDismissed, setBackupDismissed] = useState(false)
-  const backupOverdue = !backupDismissed && isBackupOverdue()
   const [toast, setToast] = useState<{ id: number; text: string } | null>(null)
   const { theme, setTheme } = useTheme()
   const menu = usePopover<HTMLButtonElement>()
@@ -150,15 +133,6 @@ export default function AdminLayout() {
           <ShieldAlert size={16} aria-hidden className="shrink-0" />
           <span>{ta('offlineBanner')}</span>
           <button type="button" onClick={() => void retryLoad()} className="ml-auto shrink-0 cursor-pointer rounded-lg border-0 bg-white/20 px-3 py-1 text-white hover:bg-white/30 max-md:ml-0">{ta('retryBtn')}</button>
-        </div>
-      )}
-      {!offline && !usingDefaults && backupOverdue && pathname !== '/admin/account' && (
-        <div className="flex items-center gap-3 bg-[#fdf0d5] px-6 py-2 text-[12.5px] font-semibold text-[#8a5a00] dark:bg-[#3f3218] dark:text-[#f0c56b] max-lg:px-4 lg:pl-[288px]">
-          <span>{ta('backupRemindBanner')}</span>
-          <Link to="/admin/account" className="ml-auto shrink-0 rounded-lg bg-[#8a5a00]/15 px-3 py-1 text-[#8a5a00] no-underline hover:bg-[#8a5a00]/25 dark:bg-[#f0c56b]/20 dark:text-[#f0c56b]">{ta('downloadBackupLink')}</Link>
-          <button type="button" onClick={() => setBackupDismissed(true)} aria-label="Dismiss backup reminder" className="cursor-pointer border-0 bg-transparent p-1 text-current opacity-70 hover:opacity-100">
-            <X size={15} aria-hidden />
-          </button>
         </div>
       )}
       {open && <div className="fixed inset-0 z-40 bg-black/50 lg:hidden" onClick={() => setOpen(false)} aria-hidden />}
