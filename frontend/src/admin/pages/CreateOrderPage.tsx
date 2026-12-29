@@ -81,11 +81,13 @@ function parseUnitPriceDraft(draft: string | undefined, fallback: number): { val
   if (draft === undefined) return { value: fallback, valid: true, overridden: false }
   const trimmed = draft.trim()
   if (trimmed === '') return { value: NaN, valid: false, overridden: true }
+  // Reject >2 decimal places (paise) so frontend, backend, and receipt always match exactly.
+  if (!/^\d+(\.\d{1,2})?$/.test(trimmed)) return { value: NaN, valid: false, overridden: true }
   const num = Number(trimmed)
   if (!Number.isFinite(num) || num < 0 || num > MAX_PRICE) {
     return { value: NaN, valid: false, overridden: true }
   }
-  const rounded = Math.round((num + Number.EPSILON) * 100) / 100
+  const rounded = toPaise(num) / 100
   const overridden = toPaise(rounded) !== toPaise(fallback)
   return { value: rounded, valid: true, overridden }
 }
@@ -373,23 +375,27 @@ export default function CreateOrderPage() {
   if (view === 'basket') {
     return (
       <div className="mx-auto flex max-w-[1140px] flex-col gap-5 pb-10 max-md:gap-3.5">
-        <div className="flex flex-wrap items-center gap-3">
-          <button type="button" onClick={() => setView('browse')} className={btnSoft}>
+        <div className="flex flex-wrap items-center gap-3 max-md:justify-between max-md:gap-2.5">
+          <button type="button" onClick={() => setView('browse')} className={`${btnSoft} max-md:order-1`}>
             <ArrowLeft size={15} aria-hidden /> {ta('coBackToProducts')}
           </button>
-          <h2 className="m-0 flex items-center gap-2 text-[20px] font-extrabold text-ink max-md:text-[17px]">
-            {ta('coBasketTitle')}
+          {basketRows.length > 0 && (
+            <button
+              type="button"
+              onClick={() => void clearBasket()}
+              className={`${btnDanger} !h-9 !px-4 !text-[12.5px] max-md:order-2 md:order-3 md:ml-auto`}
+            >
+              {ta('coClearBasket')} <span aria-hidden className="h-4 w-px bg-current opacity-30" /> <Trash2 size={14} aria-hidden />
+            </button>
+          )}
+          <h2 className="m-0 flex items-center gap-2 text-[20px] font-extrabold text-ink max-md:order-3 max-md:w-full max-md:justify-between max-md:text-[17px] md:order-2">
+            <span>{ta('coBasketTitle')}</span>
             {totalUnits > 0 && (
-              <span className="rounded-full bg-brand/10 px-2.5 py-0.5 text-[12px] font-bold text-brand dark:bg-brand/20">
+              <span className="shrink-0 rounded-full bg-brand/10 px-2.5 py-0.5 text-[12px] font-bold text-brand dark:bg-brand/20">
                 {totalUnits} {totalUnits === 1 ? ta('unitWord') : ta('unitsWord')}
               </span>
             )}
           </h2>
-          {basketRows.length > 0 && (
-            <button type="button" onClick={() => void clearBasket()} className={`${btnDanger} ml-auto !h-9 !px-4 !text-[12.5px]`}>
-              {ta('coClearBasket')} <span aria-hidden className="h-4 w-px bg-current opacity-30" /> <Trash2 size={14} aria-hidden />
-            </button>
-          )}
         </div>
 
         {basketRows.length === 0 ? (

@@ -193,6 +193,15 @@ export function cleanAdminOrderLines(v: unknown): CleanAdminOrderLine[] {
       throw new HttpError(400, 'Quantities must be whole numbers from 1 to 999.')
     }
     const hasPrice = raw.price !== undefined && raw.price !== null && raw.price !== ''
+    if (hasPrice) {
+      const priceText = typeof raw.price === 'number' && Number.isFinite(raw.price) ? String(raw.price) : typeof raw.price === 'string' ? raw.price.trim() : ''
+      if (priceText && !/^\d+(\.\d{1,2})?$/.test(priceText)) {
+        const asNum = Number(priceText)
+        if (Number.isFinite(asNum) && asNum >= 0 && asNum <= 10_000_000) {
+          throw new HttpError(400, 'Unit price can have at most 2 decimal places (paise).')
+        }
+      }
+    }
     const price = hasPrice ? cleanMoney(raw.price, 'Unit price') : undefined
     const prev = merged.get(id)
     merged.set(id, {

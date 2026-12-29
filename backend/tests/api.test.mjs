@@ -229,36 +229,110 @@ section('Grand total HALF_UP rounding on decimal prices')
 
 section('Admin Create Order: per-order price adjustment (isolated from catalogue & public API)')
 {
-  // p1 default price in CATALOGUE is 30. Adjust to 15 for qty 2 → total 30 (instead of 60).
-  const adjRes = await owner.post('/api/admin/orders', {
+  const createdIds = []
+  const track = (r) => { if (r?.data?.id) createdIds.push(r.data.id); return r }
+
+  // 1. Discount override (p1 default ₹30 → ₹15, qty 2 → ₹30 instead of ₹60)
+  const adjRes = track(await owner.post('/api/admin/orders', {
     items: [{ id: 'p1', qty: 2, price: 15 }],
     customer: { name: 'Discount Buyer', shopName: 'Shree Mart', phone: '9876543210' },
-  })
+  }))
   check('admin order accepts adjusted unit price (2 × ₹15 = ₹30)', adjRes.status === 201 && adjRes.data.total === 30 && adjRes.data.items[0].price === 15, JSON.stringify(adjRes.data))
-  const auditAdj = (await owner.get('/api/admin/audit')).data
-  check('audit log records price adjustment count', auditAdj.some((a) => a.action === 'order.manual' && a.detail === `${adjRes.data.id} (1 price adj.)`))
+  let auditRows = (await owner.get('/api/admin/audit')).data
+  check('audit log records 1 price adjustment', auditRows.some((a) => a.action === 'order.manual' && a.detail === `${adjRes.data.id} (1 price adj.)`))
 
-  // Verify default catalogue price of p1 was NOT modified.
+  // 2. Markup override (p1 default ₹30 → ₹50, qty 2 → ₹100)
+  const markupRes = track(await owner.post('/api/admin/orders', {
+    items: [{ id: 'p1', qty: 2, price: 50 }],
+  }))
+  check('admin order accepts higher unit price (2 × ₹50 = ₹100)', markupRes.status === 201 && markupRes.data.total === 100 && markupRes.data.items[0].price === 50, JSON.stringify(markupRes.data))
+
+  // 3. Same-as-default override does NOT count as a price adjustment in audit log
+  const sameRes = track(await owner.post('/api/admin/orders', {
+    items: [{ id: 'p1', qty: 2, price: 30 }],
+  }))
+  auditRows = (await owner.get('/api/admin/audit')).data
+  check('override equal to default price logs plain order id', sameRes.status === 201 && sameRes.data.total === 60 && auditRows.some((a) => a.action === 'order.manual' && a.detail === sameRes.data.id))
+
+  // 4. Mixed basket: p1 discounted (₹50 × 2) + p3 markup (₹55.50 × 1) + check audit (2 price adj.)
+  const mixedRes = track(await owner.post('/api/admin/orders', {
+    items: [
+      { id: 'p1', qty: 2, price: 50 },
+      { id: 'p3', qty: 1, price: 55.5 },
+    ],
+  }))
+  auditRows = (await owner.get('/api/admin/audit')).data
+  check('mixed basket sums overrides accurately (100 + 55.50 = 155.50 → ₹156)', mixedRes.status === 201 && mixedRes.data.total === 156 && mixedRes.data.items.length === 2, JSON.stringify(mixedRes.data))
+  check('audit log records 2 price adjustments for mixed basket', auditRows.some((a) => a.action === 'order.manual' && a.detail === `${mixedRes.data.id} (2 price adj.)`))
+
+  // 5. Ledger read-back confirms persisted unit prices & total
+  const ledgerNow = (await owner.get('/api/admin/orders')).data
+  const foundMixed = ledgerNow.find((o) => o.id === mixedRes.data.id)
+  check('ledger persists exact adjusted unit prices and rounded total', foundMixed?.total === 156 && foundMixed.items.find((i) => i.id === 'p1')?.price === 50 && foundMixed.items.find((i) => i.id === 'p3')?.price === 55.5, JSON.stringify(foundMixed))
+
+  // 6. Duplicate product lines merge qty & keep latest explicit override
+  const dupRes = track(await owner.post('/api/admin/orders', {
+    items: [
+      { id: 'p1', qty: 2, price: 20 },
+      { id: 'p1', qty: 3, price: 25 },
+    ],
+  }))
+  check('duplicate admin lines merge qty (5) and keep latest price (₹25 → ₹125)', dupRes.status === 201 && dupRes.data.total === 125 && dupRes.data.items.length === 1 && dupRes.data.items[0].qty === 5 && dupRes.data.items[0].price === 25, JSON.stringify(dupRes.data))
+
+  // 7. Public catalogue & public order isolation
   const pubAfter = (await new Client().get('/api/public')).data
   const p1Pub = pubAfter.products.find((p) => p.id === 'p1')
-  check('default product price in public catalogue stays unchanged (₹30)', p1Pub?.price === 30, JSON.stringify(p1Pub))
+  const p3Pub = pubAfter.products.find((p) => p.id === 'p3')
+  check('default product prices in public catalogue stay unchanged (p1=₹30, p3=₹40)', p1Pub?.price === 30 && p3Pub?.price === 40, JSON.stringify({ p1Pub, p3Pub }))
+  const pubOrder = track(await new Client().post('/api/orders', { items: [{ id: 'p1', qty: 2, price: 1 }] }))
+  check('public order ignores client-supplied price (2 × ₹30 = ₹60)', pubOrder.status === 201 && pubOrder.data.total === 60 && pubOrder.data.items[0].price === 30, JSON.stringify(pubOrder.data))
 
-  // Verify public POST /api/orders still ignores any price field sent by a customer.
-  const pubOrder = await new Client().post('/api/orders', { items: [{ id: 'p1', qty: 2, price: 1 }] })
-  check('public order ignores client-supplied price and uses catalogue price (2 × ₹30 = ₹60)', pubOrder.status === 201 && pubOrder.data.total === 60 && pubOrder.data.items[0].price === 30, JSON.stringify(pubOrder.data))
+  // 8. Sequential RT- numbering stays strictly unique and gap-free across admin + public orders
+  const nums = [adjRes, markupRes, sameRes, mixedRes, dupRes, pubOrder].map((r) => Number(r.data.id.slice(3))).sort((a, b) => a - b)
+  const noGaps = nums.every((n, i) => i === 0 || n === nums[i - 1] + 1)
+  check('mixed admin & public orders keep unique sequential RT- numbers', new Set(nums).size === nums.length && noGaps, JSON.stringify(nums))
 
-  // Decimal override rounding HALF_UP + freebie price 0.
-  const decAdj = await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1, price: 4.5 }] })
-  check('admin decimal override ₹4.50 rounds HALF_UP to ₹5', decAdj.status === 201 && decAdj.data.total === 5 && decAdj.data.items[0].price === 4.5, JSON.stringify(decAdj.data))
-  const freeAdj = await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 2, price: 0 }] })
-  check('admin override ₹0 allows complimentary items', freeAdj.status === 201 && freeAdj.data.total === 0 && freeAdj.data.items[0].price === 0, JSON.stringify(freeAdj.data))
-
-  // Validation guards for invalid adjusted prices.
-  check('admin order rejects negative unit price (400)', (await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1, price: -5 }] })).status === 400)
-  check('admin order rejects non-numeric unit price (400)', (await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1, price: 'free' }] })).status === 400)
-  check('admin order rejects absurdly large unit price (400)', (await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1, price: 1e15 }] })).status === 400)
-
-  for (const id of [adjRes.data?.id, pubOrder.data?.id, decAdj.data?.id, freeAdj.data?.id]) {
-    if (id) await owner.del(`/api/admin/orders/${id}`)
+  // 9. Exact numbering, decimal HALF_UP rounding, float traps, freebies, and ceiling matrix
+  const matrix = [
+    ['₹4.10 × 1 → ₹4', [{ id: 'p1', qty: 1, price: 4.1 }], 4],
+    ['₹4.49 × 1 → ₹4', [{ id: 'p1', qty: 1, price: 4.49 }], 4],
+    ['₹4.50 × 1 → ₹5', [{ id: 'p1', qty: 1, price: 4.5 }], 5],
+    ['₹4.51 × 1 → ₹5', [{ id: 'p1', qty: 1, price: 4.51 }], 5],
+    ['₹4.99 × 1 → ₹5', [{ id: 'p1', qty: 1, price: 4.99 }], 5],
+    ['₹100.00 × 1 → ₹100', [{ id: 'p1', qty: 1, price: 100 }], 100],
+    ['₹0.10 + ₹0.20 (float trap) → ₹0', [{ id: 'p1', qty: 1, price: 0.1 }, { id: 'p3', qty: 1, price: 0.2 }], 0],
+    ['₹1.15 × 3 (3.45) → ₹3', [{ id: 'p1', qty: 3, price: 1.15 }], 3],
+    ['₹22.72 × 3 (68.16) → ₹68', [{ id: 'p1', qty: 3, price: 22.72 }], 68],
+    ['₹33.33 × 3 (99.99) → ₹100', [{ id: 'p1', qty: 3, price: 33.33 }], 100],
+    ['₹16.67 × 3 (50.01) → ₹50', [{ id: 'p1', qty: 3, price: 16.67 }], 50],
+    ['₹19.99 × 7 (139.93) → ₹140', [{ id: 'p1', qty: 7, price: 19.99 }], 140],
+    ['₹18.90 × 3 + ₹0.80 × 1 (57.49999999999999 trap) → ₹58', [{ id: 'p1', qty: 3, price: 18.9 }, { id: 'p3', qty: 1, price: 0.8 }], 58],
+    ['₹0.01 × 49 (0.49) → ₹0', [{ id: 'p1', qty: 49, price: 0.01 }], 0],
+    ['₹0.01 × 50 (0.50) → ₹1', [{ id: 'p1', qty: 50, price: 0.01 }], 1],
+    ['₹0 × 2 (complimentary) → ₹0', [{ id: 'p1', qty: 2, price: 0 }], 0],
+    ['₹0 × 5 + ₹12.50 × 1 → ₹13', [{ id: 'p1', qty: 5, price: 0 }, { id: 'p3', qty: 1, price: 12.5 }], 13],
+    ['₹19.99 × 999 (max qty) → ₹19970', [{ id: 'p1', qty: 999, price: 19.99 }], 19970],
+    ['₹9999999.99 × 1 (near ceiling) → ₹10000000', [{ id: 'p1', qty: 1, price: 9999999.99 }], 10000000],
+  ]
+  for (const [label, items, expectedTotal] of matrix) {
+    const r = track(await owner.post('/api/admin/orders', { items }))
+    check(`matrix: ${label}`, r.status === 201 && r.data.total === expectedTotal, JSON.stringify(r.data))
   }
+
+  // 10. Validation & auth guards
+  check('admin order rejects unauthenticated request (401)', (await anon.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1, price: 1 }] })).status === 401)
+  check('admin order rejects negative unit price -5 (400)', (await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1, price: -5 }] })).status === 400)
+  check('admin order rejects negative unit price -0.01 (400)', (await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1, price: -0.01 }] })).status === 400)
+  check('admin order rejects non-numeric unit price (400)', (await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1, price: 'free' }] })).status === 400)
+  check('admin order rejects >10,000,000 price 10000000.01 (400)', (await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1, price: 10000000.01 }] })).status === 400)
+  check('admin order rejects absurdly large price 1e15 (400)', (await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1, price: 1e15 }] })).status === 400)
+  check('admin order rejects 3-decimal unit price 1.005 (400)', (await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1, price: 1.005 }] })).status === 400)
+  check('admin order rejects scientific notation unit price 1e-5 (400)', (await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1, price: '1e-5' }] })).status === 400)
+  check('admin order rejects qty 0 (400)', (await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 0, price: 10 }] })).status === 400)
+  check('admin order rejects fractional qty 1.5 (400)', (await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1.5, price: 10 }] })).status === 400)
+  check('admin order rejects qty 1000 (400)', (await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1000, price: 10 }] })).status === 400)
+  check('admin order rejects inactive product p2 (409)', (await owner.post('/api/admin/orders', { items: [{ id: 'p2', qty: 1, price: 5 }] })).status === 409)
+  check('admin order rejects unknown product (409)', (await owner.post('/api/admin/orders', { items: [{ id: 'no-such-item', qty: 1, price: 5 }] })).status === 409)
+
+  for (const id of createdIds) await owner.del(`/api/admin/orders/${id}`)
 }
