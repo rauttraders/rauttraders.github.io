@@ -33,7 +33,7 @@ export default function LoginPage() {
   }
 
   const input =
-    'h-[46px] w-full rounded-full border border-line bg-white pl-11 pr-4 text-sm text-ink outline-none transition-all focus:border-brand focus:shadow-[0_0_0_3px_rgba(239,83,80,0.15)] dark:bg-[#2b2c30] max-md:h-[40px] max-md:pl-10 max-md:text-[13px]'
+    'h-[48px] w-full rounded-full border border-line bg-white pl-11 pr-4 text-sm text-ink outline-none transition-all focus:border-brand focus:shadow-[0_0_0_3px_rgba(239,83,80,0.15)] dark:bg-[#2b2c30] max-md:h-[44px] max-md:pl-10 max-md:text-[13px]'
 
   return (
     <AuthLayout
@@ -43,16 +43,18 @@ export default function LoginPage() {
       bullets={[ta('loginBullet1'), ta('loginBullet2'), ta('loginBullet3')]}
       backTo="/"
       backLabel={ta('backToStore')}
+      topRight={<LanguagePills compact />}
     >
-      <form onSubmit={submit} noValidate className="relative z-10 w-full max-w-[400px] rounded-3xl border border-[#ececf0] bg-white p-8 shadow-[0_20px_50px_rgba(239,83,80,0.18)] dark:border-[#45464c] dark:bg-[#34353a] dark:shadow-none max-lg:p-6 max-md:rounded-2xl max-md:p-5">
-        <div className="mb-3 flex justify-end">
-          <LanguagePills compact />
-        </div>
-        <img src={logo} alt="" className="logo-outline mx-auto hidden h-[48px] w-auto object-contain max-lg:block max-md:h-[38px]" />
-        <h1 className="mb-0 mt-2 text-center text-[24px] font-extrabold text-ink max-md:mt-3 max-md:text-[20px]">{ta('adminSignIn')}</h1>
-        <p className="mb-0 mt-1.5 text-center text-[14px] text-muted max-md:text-[13px]">{ta('loginSub', { shop: settings.business.name || ta('yourShopFallback') })}</p>
+      <form
+        onSubmit={submit}
+        noValidate
+        className="flex w-full flex-1 flex-col justify-center px-6 py-[clamp(1.5rem,4dvh,3.5rem)] sm:px-10 md:px-10 lg:px-16 xl:px-24"
+      >
+        <img src={logo} alt="Raut Traders" className="logo-outline mb-4 h-[64px] w-auto self-start object-contain md:hidden" />
+        <h1 className="m-0 text-[clamp(1.5rem,3.4dvh,2rem)] font-extrabold leading-tight text-ink">{ta('adminSignIn')}</h1>
+        <p className="mb-0 mt-2 text-[clamp(0.875rem,1.9dvh,1rem)] text-muted">{ta('loginSub', { shop: settings.business.name || ta('yourShopFallback') })}</p>
 
-        <label className="mt-6 block max-md:mt-4">
+        <label className="mt-[clamp(1.25rem,3.5dvh,2rem)] block">
           <span className="mb-1.5 block text-xs font-semibold text-muted">{ta('username')}</span>
           <span className="relative block">
             <User size={16} aria-hidden className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-muted" />
@@ -70,9 +72,9 @@ export default function LoginPage() {
           </span>
         </label>
 
-        {error && <p role="alert" className="mb-0 mt-3 text-center text-[13px] font-semibold text-[#c62f2c]">{error}</p>}
+        {error && <p role="alert" className="mb-0 mt-3 text-[13px] font-semibold text-[#c62f2c]">{error}</p>}
 
-        <button type="submit" disabled={busy} className="mt-6 flex h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-full border-0 bg-brand text-sm font-semibold text-white shadow-[0_4px_12px_rgba(239,83,80,0.35)] transition-all hover:bg-brand-hover active:scale-[0.99] disabled:opacity-60 max-md:mt-5 max-md:h-[42px] max-md:text-[13px]">
+        <button type="submit" disabled={busy} className="mt-[clamp(1.25rem,3.5dvh,2rem)] flex h-[50px] w-full cursor-pointer items-center justify-center gap-2 rounded-full border-0 bg-brand text-sm font-semibold text-white shadow-[0_4px_12px_rgba(239,83,80,0.35)] transition-all hover:bg-brand-hover active:scale-[0.99] disabled:opacity-60 max-md:h-[44px] max-md:text-[13px]">
           {ta('signIn')}
           <span aria-hidden className="h-5 w-px bg-white/50" />
           <LogIn size={16} aria-hidden />

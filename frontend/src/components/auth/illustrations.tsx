@@ -56,7 +56,7 @@ export function ShopIllustration() {
 
 export function AdminIllustration() {
   return (
-    <svg viewBox="0 0 520 400" role="img" aria-label="A shop dashboard with charts and a secure lock" className="h-auto w-full max-w-[480px]">
+    <svg viewBox="0 0 520 400" role="img" aria-label="A shop dashboard with charts and a secure lock" className="block h-full max-h-[420px] w-full max-w-[540px] max-md:h-auto">
       <ellipse cx="260" cy="366" rx="225" ry="14" fill="#000" opacity=".12" />
       {/* window */}
       <rect x="40" y="46" width="400" height="290" rx="18" fill="#fff" />

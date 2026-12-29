@@ -100,9 +100,9 @@ export default function ContactSection() {
                   </div>
                 </div>
                 <Field label={t('yourName')} value={form.name} onChange={set('name')} error={errors.name} autoComplete="name" />
-                <Field label={t('shopNameOptional')} value={form.shopName} onChange={set('shopName')} autoComplete="organization" optional />
+                <Field label={t('shopNameOptional')} value={form.shopName} onChange={set('shopName')} autoComplete="organization" />
                 <Field label={t('phoneNumber')} type="tel" value={form.phone} onChange={set('phone')} error={errors.phone} autoComplete="tel" />
-                <Field label={t('messageOptional')} value={form.message} onChange={set('message')} multiline optional />
+                <Field label={t('messageOptional')} value={form.message} onChange={set('message')} multiline />
                 {serverError && (
                   <p role="alert" className="m-0 rounded-xl bg-[#fdeaea] px-4 py-2.5 text-[13px] font-semibold text-[#c62f2c] dark:bg-[#3a2a2a] dark:text-[#ff9f9d]">
                     {serverError}
