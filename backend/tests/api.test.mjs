@@ -226,3 +226,39 @@ section('Grand total HALF_UP rounding on decimal prices')
   }
   await owner.putState({ ...CATALOGUE, confirmShrink: true })
 }
+
+section('Admin Create Order: per-order price adjustment (isolated from catalogue & public API)')
+{
+  // p1 default price in CATALOGUE is 30. Adjust to 15 for qty 2 → total 30 (instead of 60).
+  const adjRes = await owner.post('/api/admin/orders', {
+    items: [{ id: 'p1', qty: 2, price: 15 }],
+    customer: { name: 'Discount Buyer', shopName: 'Shree Mart', phone: '9876543210' },
+  })
+  check('admin order accepts adjusted unit price (2 × ₹15 = ₹30)', adjRes.status === 201 && adjRes.data.total === 30 && adjRes.data.items[0].price === 15, JSON.stringify(adjRes.data))
+  const auditAdj = (await owner.get('/api/admin/audit')).data
+  check('audit log records price adjustment count', auditAdj.some((a) => a.action === 'order.manual' && a.detail === `${adjRes.data.id} (1 price adj.)`))
+
+  // Verify default catalogue price of p1 was NOT modified.
+  const pubAfter = (await new Client().get('/api/public')).data
+  const p1Pub = pubAfter.products.find((p) => p.id === 'p1')
+  check('default product price in public catalogue stays unchanged (₹30)', p1Pub?.price === 30, JSON.stringify(p1Pub))
+
+  // Verify public POST /api/orders still ignores any price field sent by a customer.
+  const pubOrder = await new Client().post('/api/orders', { items: [{ id: 'p1', qty: 2, price: 1 }] })
+  check('public order ignores client-supplied price and uses catalogue price (2 × ₹30 = ₹60)', pubOrder.status === 201 && pubOrder.data.total === 60 && pubOrder.data.items[0].price === 30, JSON.stringify(pubOrder.data))
+
+  // Decimal override rounding HALF_UP + freebie price 0.
+  const decAdj = await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1, price: 4.5 }] })
+  check('admin decimal override ₹4.50 rounds HALF_UP to ₹5', decAdj.status === 201 && decAdj.data.total === 5 && decAdj.data.items[0].price === 4.5, JSON.stringify(decAdj.data))
+  const freeAdj = await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 2, price: 0 }] })
+  check('admin override ₹0 allows complimentary items', freeAdj.status === 201 && freeAdj.data.total === 0 && freeAdj.data.items[0].price === 0, JSON.stringify(freeAdj.data))
+
+  // Validation guards for invalid adjusted prices.
+  check('admin order rejects negative unit price (400)', (await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1, price: -5 }] })).status === 400)
+  check('admin order rejects non-numeric unit price (400)', (await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1, price: 'free' }] })).status === 400)
+  check('admin order rejects absurdly large unit price (400)', (await owner.post('/api/admin/orders', { items: [{ id: 'p1', qty: 1, price: 1e15 }] })).status === 400)
+
+  for (const id of [adjRes.data?.id, pubOrder.data?.id, decAdj.data?.id, freeAdj.data?.id]) {
+    if (id) await owner.del(`/api/admin/orders/${id}`)
+  }
+}

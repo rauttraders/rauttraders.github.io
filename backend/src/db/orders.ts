@@ -129,6 +129,63 @@ export async function placeOrder(
   return { id: row.id, total, createdAt: row.created_at, items: dtoItems }
 }
 
+/**
+ * Admin-only order placement: supports optional per-line unit price overrides without modifying the products table.
+ * Public customer orders MUST continue using placeOrder() so they are always priced from the catalogue.
+ */
+export async function placeAdminOrder(
+  db: D1Database,
+  lines: { id: string; qty: number; price?: number }[],
+  customer?: OrderCustomerDTO,
+): Promise<PlacedOrder & { overrideCount: number }> {
+  const ids = lines.map((l) => l.id)
+  const found = await db
+    .prepare('SELECT id, name, company, category_id, size, price FROM products WHERE active = 1 AND id IN (SELECT value FROM json_each(?1))')
+    .bind(JSON.stringify(ids))
+    .all<{ id: string; name: string; company: string; category_id: string; size: string; price: number }>()
+  const byId = new Map(found.results.map((p) => [p.id, p]))
+  let overrideCount = 0
+  const items = lines.map((l) => {
+    const p = byId.get(l.id)
+    if (!p) throw new HttpError(409, 'A product in your order is no longer available. Please refresh and try again.')
+    const unitPrice = l.price !== undefined ? l.price : p.price
+    if (l.price !== undefined && Math.round((l.price + Number.EPSILON) * 100) !== Math.round((p.price + Number.EPSILON) * 100)) {
+      overrideCount++
+    }
+    return { orderId: '', productId: p.id, name: p.name, company: p.company, categoryId: p.category_id, size: p.size, price: unitPrice, qty: l.qty }
+  })
+  // Exact integer paise subtotal; round only the final grand total HALF_UP (>= 0.50 -> next rupee).
+  const subtotalPaise = items.reduce((s, i) => s + Math.round((i.price + Number.EPSILON) * 100) * i.qty, 0)
+  const total = Math.floor(subtotalPaise / 100) + (subtotalPaise % 100 >= 50 ? 1 : 0)
+  const dtoItems: OrderItemDTO[] = items.map((i) => ({
+    id: i.productId,
+    name: i.name,
+    company: i.company,
+    categoryId: i.categoryId,
+    size: i.size,
+    price: i.price,
+    qty: i.qty,
+  }))
+
+  const res = await db.batch([
+    db.prepare("UPDATE counters SET value = value + 1 WHERE name = 'order'"),
+    db
+      .prepare(`INSERT INTO orders (id, total, customer_name, customer_shop_name, customer_phone, customer_email) VALUES (${ORDER_ID}, ?1, ?2, ?3, ?4, ?5)`)
+      .bind(total, customer?.name ?? '', customer?.shopName ?? '', customer?.phone ?? '', customer?.email ?? ''),
+    db
+      .prepare(
+        `INSERT INTO order_items (order_id, product_id, name, company, category_id, size, price, qty)
+         SELECT ${ORDER_ID}, json_extract(value,'$.productId'), json_extract(value,'$.name'), json_extract(value,'$.company'), json_extract(value,'$.categoryId'),
+                json_extract(value,'$.size'), json_extract(value,'$.price'), json_extract(value,'$.qty')
+         FROM json_each(?1)`,
+      )
+      .bind(JSON.stringify(items)),
+    db.prepare(`SELECT id, created_at FROM orders WHERE id = ${ORDER_ID}`),
+  ])
+  const row = res[res.length - 1].results[0] as { id: string; created_at: string }
+  return { id: row.id, total, createdAt: row.created_at, items: dtoItems, overrideCount }
+}
+
 export async function listOrders(db: D1Database, limit = 2000): Promise<OrderDTO[]> {
   // Fetch order headers first, then fetch items strictly for those ids (avoids double-scanning orders).
   const orders = await db

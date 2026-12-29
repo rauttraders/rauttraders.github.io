@@ -1,4 +1,4 @@
-import { BadgeCheck, ChevronDown, ExternalLink, GalleryHorizontal, Inbox, Languages, MessageSquareText, ShieldAlert, UserCog, LayoutDashboard, LogOut, Menu, Moon, Package, Palette, ReceiptText, Settings, Sun, Tags, X, type LucideIcon } from 'lucide-react'
+import { BadgeCheck, ChevronDown, ExternalLink, GalleryHorizontal, Inbox, Languages, MessageSquareText, ShieldAlert, ShoppingCart, UserCog, LayoutDashboard, LogOut, Menu, Moon, Package, Palette, ReceiptText, Settings, Sun, Tags, X, type LucideIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, NavLink, Navigate, Outlet, useLocation } from 'react-router-dom'
@@ -52,7 +52,7 @@ function isBackupOverdue(): boolean {
 interface Item { to: string; key: AdminTranslationKey; Icon: LucideIcon; end?: boolean }
 const GROUPS: { key: AdminTranslationKey; items: Item[] }[] = [
   { key: 'groupOverview', items: [{ to: '/admin', key: 'navDashboard', Icon: LayoutDashboard, end: true }] },
-  { key: 'groupSales', items: [{ to: '/admin/orders', key: 'navOrders', Icon: ReceiptText }, { to: '/admin/inbox', key: 'navInbox', Icon: Inbox }] },
+  { key: 'groupSales', items: [{ to: '/admin/create-order', key: 'navCreateOrder', Icon: ShoppingCart }, { to: '/admin/orders', key: 'navOrders', Icon: ReceiptText }, { to: '/admin/inbox', key: 'navInbox', Icon: Inbox }] },
   { key: 'groupCatalog', items: [{ to: '/admin/products', key: 'navProducts', Icon: Package }, { to: '/admin/categories', key: 'navCategories', Icon: Tags }, { to: '/admin/brands', key: 'navBrands', Icon: BadgeCheck }] },
   { key: 'groupWebsite', items: [{ to: '/admin/slider', key: 'navSlider', Icon: GalleryHorizontal }, { to: '/admin/whatsapp', key: 'navWhatsapp', Icon: MessageSquareText }, { to: '/admin/settings', key: 'navSettings', Icon: Settings }] },
   { key: 'groupAccount', items: [{ to: '/admin/account', key: 'navAccount', Icon: UserCog }] },

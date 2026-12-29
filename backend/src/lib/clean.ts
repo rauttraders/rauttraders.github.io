@@ -174,6 +174,35 @@ export function cleanOrderLines(v: unknown): { id: string; qty: number }[] {
   return [...merged].map(([id, qty]) => ({ id, qty }))
 }
 
+export interface CleanAdminOrderLine {
+  id: string
+  qty: number
+  price?: number
+}
+
+/** Order lines from the admin panel: [{ id, qty, price? }]. Optional unit price override never alters the catalogue. */
+export function cleanAdminOrderLines(v: unknown): CleanAdminOrderLine[] {
+  if (!Array.isArray(v) || v.length === 0) throw new HttpError(400, 'Your basket is empty')
+  if (v.length > 60) throw new HttpError(400, 'Too many different products in one order (maximum 60).')
+  const merged = new Map<string, { qty: number; price?: number }>()
+  for (const raw of v) {
+    if (!isObj(raw)) throw new HttpError(400, 'Invalid order line.')
+    const id = typeof raw.id === 'string' ? raw.id.trim() : ''
+    if (!ID_RE.test(id)) throw new HttpError(400, 'Invalid product.')
+    if (typeof raw.qty !== 'number' || !Number.isInteger(raw.qty) || raw.qty < 1 || raw.qty > 999) {
+      throw new HttpError(400, 'Quantities must be whole numbers from 1 to 999.')
+    }
+    const hasPrice = raw.price !== undefined && raw.price !== null && raw.price !== ''
+    const price = hasPrice ? cleanMoney(raw.price, 'Unit price') : undefined
+    const prev = merged.get(id)
+    merged.set(id, {
+      qty: Math.min(999, (prev?.qty ?? 0) + raw.qty),
+      ...(price !== undefined ? { price } : prev?.price !== undefined ? { price: prev.price } : {}),
+    })
+  }
+  return [...merged].map(([id, { qty, price }]) => (price !== undefined ? { id, qty, price } : { id, qty }))
+}
+
 export interface CleanOrderCustomer {
   name?: string
   shopName?: string

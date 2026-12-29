@@ -77,6 +77,18 @@ export interface NewOrder {
   customer?: OrderCustomerInfo
 }
 
+/** Admin-only order line allowing an optional per-order unit price override. */
+export interface AdminOrderLine {
+  id: string
+  qty: number
+  price?: number
+}
+
+export interface AdminNewOrder {
+  items: AdminOrderLine[]
+  customer?: OrderCustomerInfo
+}
+
 export interface PlacedOrder {
   id: string
   total: number
@@ -112,6 +124,8 @@ interface StoreApi extends StoreState {
   placeOrder: (o: NewOrder) => Promise<PlacedOrder>
   /** Admin: manually add a customer order (safety net when D1 was unreachable during WhatsApp checkout). */
   createManualOrder: (o: NewOrder) => Promise<Order>
+  /** Admin: place an order with optional per-line unit price adjustments (never modifies catalogue prices). */
+  createAdminOrder: (o: AdminNewOrder) => Promise<Order>
   deleteOrder: (id: string) => void
   /** Manual / periodic delta poll for new orders. */
   refreshOrders: () => Promise<void>
@@ -434,6 +448,23 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [toast],
   )
 
+  const createAdminOrder = useCallback(
+    async (o: AdminNewOrder): Promise<Order> => {
+      const created = await api<Order>('/admin/orders', {
+        body: {
+          items: o.items.map((i) => (i.price !== undefined ? { id: i.id, qty: i.qty, price: i.price } : { id: i.id, qty: i.qty })),
+          ...(o.customer ? { customer: o.customer } : {}),
+        },
+      })
+      setOrders((prev) => [created, ...prev.filter((x) => x.id !== created.id)])
+      known.current?.add(created.id)
+      if (!latestOrderTs.current || created.createdAt > latestOrderTs.current) latestOrderTs.current = created.createdAt
+      toast.success(`Order ${created.id} placed`)
+      return created
+    },
+    [toast],
+  )
+
   const deleteOrder = useCallback(
     (id: string) => {
       setOrders((list) => list.filter((o) => o.id !== id))
@@ -525,6 +556,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       updateSettings,
       placeOrder,
       createManualOrder,
+      createAdminOrder,
       deleteOrder,
       refreshOrders,
       refreshAllOrders,
@@ -535,7 +567,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       exportJson,
       importJson,
     }),
-    [cat, orders, ready, offline, saving, saveError, newOrders, retryLoad, retrySave, saveProduct, deleteProduct, saveCategory, deleteCategory, setSlides, saveBrand, deleteBrand, updateSettings, placeOrder, createManualOrder, deleteOrder, refreshOrders, refreshAllOrders, deleteOrdersOlderThan, loadSampleOrders, clearSampleOrders, resetAll, exportJson, importJson],
+    [cat, orders, ready, offline, saving, saveError, newOrders, retryLoad, retrySave, saveProduct, deleteProduct, saveCategory, deleteCategory, setSlides, saveBrand, deleteBrand, updateSettings, placeOrder, createManualOrder, createAdminOrder, deleteOrder, refreshOrders, refreshAllOrders, deleteOrdersOlderThan, loadSampleOrders, clearSampleOrders, resetAll, exportJson, importJson],
   )
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

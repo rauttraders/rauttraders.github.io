@@ -4,10 +4,10 @@ import { audit, recentAudit } from '../../db/audit'
 import { assertNotLocked, clearAttempts, registerFailure } from '../../db/attempts'
 import { readCatalogue, writeCatalogue } from '../../db/catalogue'
 import { externalizeImages } from '../../db/images'
-import { clearSampleOrders, deleteOrder, deleteOrdersOlderThan, importOrders, listOrders, listOrdersSince, placeOrder, wipeOrders } from '../../db/orders'
+import { clearSampleOrders, deleteOrder, deleteOrdersOlderThan, importOrders, listOrders, listOrdersSince, placeAdminOrder, wipeOrders } from '../../db/orders'
 import { createSession, endOtherSessions, endSession, SESSION_MS } from '../../db/sessions'
 import type { AdminRow, AppEnv, Env } from '../../env'
-import { cleanCatalogue, cleanImportOrders, cleanOrderCustomer, cleanOrderLines } from '../../lib/clean'
+import { cleanAdminOrderLines, cleanCatalogue, cleanImportOrders, cleanOrderCustomer } from '../../lib/clean'
 import { dummyHash, hashPassword, iterationsFrom, needsRehash, verifyPassword } from '../../lib/crypto'
 import { HttpError, str } from '../../lib/http'
 import { cleanImageRef, cleanText, emailProblem, passwordProblem, usernameProblem } from '../../lib/validate'
@@ -206,13 +206,14 @@ adminRoutes.get('/orders/since', async (c) => {
   return c.json(await listOrdersSince(c.env.DB, new Date(parsed).toISOString()))
 })
 
-// Phase-4: manual order creation by admin (safety net if D1 was down while WhatsApp order was received).
+// Phase-4: manual / admin order creation (supports optional admin-only per-line unit price overrides).
 adminRoutes.post('/orders', async (c) => {
   const b = await bodyOf(c)
-  const lines = cleanOrderLines(b.items)
+  const lines = cleanAdminOrderLines(b.items)
   const customer = cleanOrderCustomer(b.customer)
-  const placed = await placeOrder(c.env.DB, lines, undefined, customer)
-  await audit(c.env.DB, c.get('admin').username, 'order.manual', placed.id)
+  const placed = await placeAdminOrder(c.env.DB, lines, customer)
+  const auditDetail = placed.overrideCount > 0 ? `${placed.id} (${placed.overrideCount} price adj.)` : placed.id
+  await audit(c.env.DB, c.get('admin').username, 'order.manual', auditDetail)
   return c.json({ id: placed.id, total: placed.total, createdAt: placed.createdAt, items: placed.items, ...(customer ? { customer } : {}) }, 201)
 })
 

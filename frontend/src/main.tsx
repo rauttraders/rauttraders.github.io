@@ -15,6 +15,7 @@ import AdminLayout from './admin/AdminLayout'
 import AccountPage from './admin/pages/AccountPage'
 import BrandsPage from './admin/pages/BrandsPage'
 import CategoriesPage from './admin/pages/CategoriesPage'
+import CreateOrderPage from './admin/pages/CreateOrderPage'
 import DashboardPage from './admin/pages/DashboardPage'
 import LoginPage from './admin/pages/LoginPage'
 import OrdersPage from './admin/pages/OrdersPage'
@@ -53,6 +54,7 @@ createRoot(document.getElementById('root')!).render(
             <Route path="/admin" element={<AdminLayout />}>
               <Route index element={<DashboardPage />} />
               <Route path="orders" element={<OrdersPage />} />
+              <Route path="create-order" element={<CreateOrderPage />} />
               <Route path="products" element={<ProductsPage />} />
               <Route path="brands" element={<BrandsPage />} />
               <Route path="categories" element={<CategoriesPage />} />
