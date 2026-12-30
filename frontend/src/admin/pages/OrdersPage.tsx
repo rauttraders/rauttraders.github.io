@@ -1,4 +1,4 @@
-import { Check, ChevronDown, Copy, Download, Eye, FolderInput, IndianRupee, MessageCircle, Package, Plus, ReceiptText, RefreshCw, RotateCcw, Search, ShoppingBag, Store, Trash2 } from 'lucide-react'
+import { Check, ChevronDown, Copy, Download, Eye, FolderInput, IndianRupee, MessageCircle, Package, Pencil, Plus, ReceiptText, RefreshCw, RotateCcw, Search, ShoppingBag, Store, Trash2, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import CombinedReceiptsPreviewDialog from '../../components/Order/CombinedReceiptsPreviewDialog'
@@ -6,7 +6,8 @@ import { useConfirm } from '../../components/ui/ConfirmDialog'
 import { useToast } from '../../components/ui/Toast'
 import ReceiptDialog from '../../components/Order/ReceiptDialog'
 import { useAdminI18n } from '../../i18n/adminTranslations'
-import { formatINR } from '../../lib/format'
+import { formatINR, formatINRExact } from '../../lib/format'
+import { MAX_PRICE } from '../../lib/validation'
 import {
   downloadPdfFile,
   generateCombinedReceiptsPdfFile,
@@ -101,11 +102,50 @@ export function OrderRow({
   onReceipt: () => void
   onMove: () => void
 }) {
-  const { deleteOrder } = useStore()
+  const { deleteOrder, updateOrderItemPrice } = useStore()
   const { ta } = useAdminI18n()
   const confirm = useConfirm()
   const toast = useToast()
   const [copied, setCopied] = useState(false)
+  const [editItemId, setEditItemId] = useState<string | null>(null)
+  const [priceDraft, setPriceDraft] = useState('')
+  const [priceErr, setPriceErr] = useState('')
+  const [savingPrice, setSavingPrice] = useState(false)
+
+  const startPriceEdit = (productId: string, currentPrice: number) => {
+    setEditItemId(productId)
+    setPriceDraft(String(currentPrice))
+    setPriceErr('')
+  }
+
+  const cancelPriceEdit = () => {
+    setEditItemId(null)
+    setPriceDraft('')
+    setPriceErr('')
+  }
+
+  const savePriceEdit = async (productId: string) => {
+    const trimmed = priceDraft.trim()
+    if (!/^\d+(\.\d{1,2})?$/.test(trimmed)) {
+      setPriceErr(ta('coFixPricesError'))
+      return
+    }
+    const parsed = Number(trimmed)
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > MAX_PRICE) {
+      setPriceErr(ta('coFixPricesError'))
+      return
+    }
+    setSavingPrice(true)
+    setPriceErr('')
+    try {
+      await updateOrderItemPrice(order.id, productId, parsed)
+      cancelPriceEdit()
+    } catch (err) {
+      setPriceErr((err as Error).message || ta('coFixPricesError'))
+    } finally {
+      setSavingPrice(false)
+    }
+  }
   const u = units(order)
   const customerLabel = order.customer?.name?.trim() || order.customer?.shopName?.trim()
   const extraShop = order.customer?.shopName?.trim() && order.customer.shopName.trim() !== customerLabel ? order.customer.shopName.trim() : ''
@@ -193,17 +233,91 @@ export function OrderRow({
                 </tr>
               </thead>
               <tbody>
-                {order.items.map((i) => (
-                  <tr key={i.id} className="border-t border-[#f1f1f4] dark:border-[#45464c]">
-                    <td className="py-2 pr-3 text-ink">
-                      <span className="font-semibold">{i.name}</span>
-                      <span className="block text-xs text-muted">{i.company}{i.size && i.size !== '0' ? ` · ${i.size}` : ''}</span>
-                    </td>
-                    <td className="py-2 text-right text-ink">{i.qty}</td>
-                    <td className="py-2 text-right text-ink">{formatINR(i.price)}</td>
-                    <td className="py-2 text-right font-semibold text-ink">{formatINR(i.qty * i.price)}</td>
-                  </tr>
-                ))}
+                {order.items.map((i) => {
+                  const isEditing = editItemId === i.id
+                  const trimmed = priceDraft.trim()
+                  const draftValid = isEditing && /^\d+(\.\d{1,2})?$/.test(trimmed) && Number(trimmed) >= 0 && Number(trimmed) <= MAX_PRICE
+                  const shownUnit = draftValid ? Number(trimmed) : i.price
+                  return (
+                    <tr key={i.id} className="border-t border-[#f1f1f4] dark:border-[#45464c]">
+                      <td className="py-2 pr-3 text-ink">
+                        <span className="font-semibold">{i.name}</span>
+                        <span className="block text-xs text-muted">{i.company}{i.size && i.size !== '0' ? ` · ${i.size}` : ''}</span>
+                      </td>
+                      <td className="py-2 text-right text-ink">{i.qty}</td>
+                      <td className="py-2 text-right text-ink">
+                        {isEditing ? (
+                          <div className="inline-flex flex-col items-end gap-1">
+                            <div className="inline-flex items-center gap-1">
+                              <span className="text-xs font-semibold text-muted">₹</span>
+                              <input
+                                type="text"
+                                inputMode="decimal"
+                                autoFocus
+                                value={priceDraft}
+                                disabled={savingPrice}
+                                aria-label={`Edit rate for ${i.name}`}
+                                aria-invalid={!!priceErr}
+                                onChange={(e) => {
+                                  setPriceDraft(e.target.value)
+                                  if (priceErr) setPriceErr('')
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault()
+                                    void savePriceEdit(i.id)
+                                  } else if (e.key === 'Escape') {
+                                    cancelPriceEdit()
+                                  }
+                                }}
+                                className={`h-7 w-20 rounded-lg border bg-white px-2 text-right text-[12.5px] font-semibold text-ink outline-none dark:bg-[#2b2c30] ${
+                                  priceErr ? 'border-[#c62f2c]' : 'border-brand focus:shadow-[0_0_0_2px_rgba(239,83,80,0.18)]'
+                                }`}
+                              />
+                              <button
+                                type="button"
+                                disabled={savingPrice}
+                                aria-label={`Save rate for ${i.name}`}
+                                onClick={() => void savePriceEdit(i.id)}
+                                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border-0 bg-brand text-white transition-colors hover:bg-brand-hover disabled:opacity-50"
+                              >
+                                <Check size={13} strokeWidth={2.75} aria-hidden />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={savingPrice}
+                                aria-label="Cancel rate edit"
+                                onClick={cancelPriceEdit}
+                                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border-0 bg-black/5 text-muted transition-colors hover:bg-black/10 hover:text-ink dark:bg-white/10"
+                              >
+                                <X size={13} aria-hidden />
+                              </button>
+                            </div>
+                            {priceErr && (
+                              <span role="alert" className="text-[11px] font-semibold text-[#c62f2c]">
+                                {priceErr}
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="inline-flex items-center justify-end gap-1.5">
+                            <span>{formatINRExact(i.price)}</span>
+                            <button
+                              type="button"
+                              onClick={() => startPriceEdit(i.id, i.price)}
+                              aria-label={`Edit rate for ${i.name}`}
+                              title={`Edit rate for ${i.name}`}
+                              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-muted transition-colors hover:bg-brand/10 hover:text-brand"
+                            >
+                              <Pencil size={12} aria-hidden />
+                            </button>
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2 text-right font-semibold text-ink">{formatINRExact(i.qty * shownUnit)}</td>
+                    </tr>
+                  )
+                })}
               </tbody>
               <tfoot>
                 <tr className="border-t-2 border-[#ececf0] dark:border-[#45464c]">

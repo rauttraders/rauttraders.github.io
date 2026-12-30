@@ -592,3 +592,54 @@ section('Shop Total Accuracy: exact counts, totals, rounding, moves, deletes & i
   }
   for (const sid of shopIds) await accOwner.del(`/api/admin/shops/${sid}`)
 }
+
+section('Re-edit unit price on already placed orders (isolated from catalogue & other fields)')
+{
+  const editOwner = new Client('198.51.100.205')
+  editOwner.token = owner.token
+  const editAnon = new Client('198.51.100.206')
+
+  const shop = (await editOwner.post('/api/admin/shops', { name: 'Rate Edit Shop' })).data
+  const ord = (
+    await editOwner.post('/api/admin/orders', {
+      items: [{ id: 'p1', qty: 3 }, { id: 'p3', qty: 1 }], // 3×30 + 1×40 = 130
+      customer: { name: 'Amit', phone: '9876543210' },
+      shopId: shop.id,
+    })
+  ).data
+  check('setup order created at ₹130', ord.total === 130, JSON.stringify(ord))
+
+  // Auth & validation guards
+  check('price edit requires admin (401)', (await editAnon.patch(`/api/admin/orders/${ord.id}/items/p1/price`, { price: 20 })).status === 401)
+  check('price edit rejects negative (400)', (await editOwner.patch(`/api/admin/orders/${ord.id}/items/p1/price`, { price: -1 })).status === 400)
+  check('price edit rejects 3 decimals (400)', (await editOwner.patch(`/api/admin/orders/${ord.id}/items/p1/price`, { price: 1.005 })).status === 400)
+  check('price edit rejects scientific notation (400)', (await editOwner.patch(`/api/admin/orders/${ord.id}/items/p1/price`, { price: '1e-5' })).status === 400)
+  check('price edit rejects >10M (400)', (await editOwner.patch(`/api/admin/orders/${ord.id}/items/p1/price`, { price: 10000000.01 })).status === 400)
+  check('price edit rejects unknown order (404)', (await editOwner.patch('/api/admin/orders/RT-999999/items/p1/price', { price: 10 })).status === 404)
+  check('price edit rejects unknown product in order (404)', (await editOwner.patch(`/api/admin/orders/${ord.id}/items/missing-item/price`, { price: 10 })).status === 404)
+
+  // Edit p1: 30 -> 18.90 and p3: 40 -> 0.80 => 56.70 + 0.80 = 57.50 -> ₹58 (HALF_UP)
+  const r1 = await editOwner.patch(`/api/admin/orders/${ord.id}/items/p1/price`, { price: 18.9 })
+  check('edit p1 to ₹18.90 updates total to ₹97 (56.70+40=96.70->97)', r1.status === 200 && r1.data.total === 97 && r1.data.items.find((i) => i.id === 'p1')?.price === 18.9, JSON.stringify(r1.data))
+  const r2 = await editOwner.patch(`/api/admin/orders/${ord.id}/items/p3/price`, { price: 0.8 })
+  check('edit p3 to ₹0.80 updates total to ₹58 (57.50 HALF_UP)', r2.status === 200 && r2.data.total === 58, JSON.stringify(r2.data))
+
+  // Preserves customer, shopId, createdAt, and qty
+  check('price edit preserves customer, shopId, createdAt & qty', r2.data.shopId === shop.id && r2.data.createdAt === ord.createdAt && r2.data.customer?.name === 'Amit' && r2.data.items.find((i) => i.id === 'p1')?.qty === 3 && r2.data.items.find((i) => i.id === 'p3')?.qty === 1)
+
+  // Audit entry recorded
+  const audits = (await editOwner.get('/api/admin/audit')).data
+  check('price edit recorded in audit log', audits.some((a) => a.action === 'order.price.edit' && a.detail === `${ord.id} p1: 30 -> 18.9`))
+
+  // Shop total aggregate matches new order total
+  const shopAfter = (await editOwner.get('/api/admin/shops')).data.find((s) => s.id === shop.id)
+  check('shop aggregate updated to ₹58', shopAfter?.totalRevenue === 58 && shopAfter?.orderCount === 1, JSON.stringify(shopAfter))
+
+  // Default catalogue price untouched (p1=30, p3=40)
+  const pubAfter = (await editAnon.get('/api/public')).data
+  check('catalogue default prices untouched after bill re-edit', pubAfter.products.find((p) => p.id === 'p1')?.price === 30 && pubAfter.products.find((p) => p.id === 'p3')?.price === 40)
+
+  // Cleanup
+  await editOwner.del(`/api/admin/orders/${ord.id}`)
+  await editOwner.del(`/api/admin/shops/${shop.id}`)
+}

@@ -4,14 +4,14 @@ import { audit, recentAudit } from '../../db/audit'
 import { assertNotLocked, clearAttempts, registerFailure } from '../../db/attempts'
 import { readCatalogue, writeCatalogue } from '../../db/catalogue'
 import { externalizeImages } from '../../db/images'
-import { clearSampleOrders, deleteOrder, deleteOrdersOlderThan, importOrders, listOrders, listOrdersSince, placeAdminOrder, wipeOrders } from '../../db/orders'
+import { clearSampleOrders, deleteOrder, deleteOrdersOlderThan, importOrders, listOrders, listOrdersSince, placeAdminOrder, updateOrderItemPrice, wipeOrders } from '../../db/orders'
 import { createSession, endOtherSessions, endSession, SESSION_MS } from '../../db/sessions'
 import { assignOrderShop, assignOrdersShop, createShop, deleteShop, findShopById, importShops, listShops, renameShop } from '../../db/shops'
 import type { AdminRow, AppEnv, Env } from '../../env'
 import { cleanAdminOrderLines, cleanCatalogue, cleanImportOrders, cleanImportShops, cleanOrderCustomer } from '../../lib/clean'
 import { dummyHash, hashPassword, iterationsFrom, needsRehash, verifyPassword } from '../../lib/crypto'
 import { HttpError, str } from '../../lib/http'
-import { cleanId, cleanImageRef, cleanText, emailProblem, passwordProblem, usernameProblem } from '../../lib/validate'
+import { cleanId, cleanImageRef, cleanMoney, cleanText, emailProblem, passwordProblem, usernameProblem } from '../../lib/validate'
 import { KB, MB, maxBody, rateLimit } from '../../middleware/limits'
 import { assertOriginAllowed, bearerToken, clientIp, isLocalHost, requireAdmin } from '../../middleware/security'
 import { publicCacheKey } from '../public'
@@ -276,6 +276,36 @@ adminRoutes.patch('/orders/:id/shop', async (c) => {
   const res = await assignOrderShop(c.env.DB, id, shopId)
   await audit(c.env.DB, c.get('admin').username, 'order.move', `${id} -> ${res.shopName ?? 'Unassigned'}`)
   return c.json(res)
+})
+
+// Re-edit a single line item's unit price on an already placed order (exact 2-decimal validation + HALF_UP total recalc).
+adminRoutes.patch('/orders/:id/items/:productId/price', async (c) => {
+  const id = c.req.param('id')
+  if (!/^RT-\d{1,9}$/.test(id)) throw new HttpError(404, 'Order not found')
+  const productId = cleanId(c.req.param('productId'), 'product')
+  const b = await bodyOf(c)
+  if (b.price === undefined || b.price === null || b.price === '') {
+    throw new HttpError(400, 'Enter a valid unit price.')
+  }
+  const priceText =
+    typeof b.price === 'number' && Number.isFinite(b.price)
+      ? String(b.price)
+      : typeof b.price === 'string'
+        ? b.price.trim()
+        : ''
+  if (!/^\d+(\.\d{1,2})?$/.test(priceText)) {
+    const asNum = Number(priceText)
+    if (Number.isFinite(asNum) && asNum >= 0 && asNum <= 10_000_000) {
+      throw new HttpError(400, 'Unit price can have at most 2 decimal places (paise).')
+    }
+    throw new HttpError(400, 'Enter a valid unit price.')
+  }
+  const newPrice = cleanMoney(b.price, 'Unit price')
+  const res = await updateOrderItemPrice(c.env.DB, id, productId, newPrice)
+  if (Math.round((res.oldPrice + Number.EPSILON) * 100) !== Math.round((res.newPrice + Number.EPSILON) * 100)) {
+    await audit(c.env.DB, c.get('admin').username, 'order.price.edit', `${id} ${productId}: ${res.oldPrice} -> ${res.newPrice}`)
+  }
+  return c.json(res.order)
 })
 
 adminRoutes.post('/orders/sample', async (c) => {
