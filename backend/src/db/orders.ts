@@ -245,6 +245,43 @@ export async function updateOrderItemPrice(
 }
 
 /**
+ * Updates a single line item's quantity (1..999) on an already placed order and recalculates ONLY that order's grand total
+ * using exact integer-paise HALF_UP rounding. Never touches products, unit prices, shop_id, customer fields, or created_at.
+ */
+export async function updateOrderItemQty(
+  db: D1Database,
+  orderId: string,
+  productId: string,
+  newQty: number,
+): Promise<{ order: OrderDTO; oldQty: number; newQty: number }> {
+  const orderRow = await db
+    .prepare('SELECT id, created_at, total, sample, customer_name, customer_shop_name, customer_phone, customer_email, shop_id FROM orders WHERE id = ?1')
+    .bind(orderId)
+    .first<OrderRow>()
+  if (!orderRow) throw new HttpError(404, 'Order not found.')
+
+  const itemsRes = await db
+    .prepare('SELECT order_id, product_id, name, company, category_id, size, price, qty FROM order_items WHERE order_id = ?1')
+    .bind(orderId)
+    .all<OrderItemRow>()
+  const target = itemsRes.results.find((r) => r.product_id === productId)
+  if (!target) throw new HttpError(404, 'Product not found in this order.')
+
+  const oldQty = target.qty
+  const updatedRows = itemsRes.results.map((r) => (r.product_id === productId ? { ...r, qty: newQty } : r))
+  const subtotalPaise = updatedRows.reduce((s, i) => s + Math.round((i.price + Number.EPSILON) * 100) * i.qty, 0)
+  const newTotal = Math.floor(subtotalPaise / 100) + (subtotalPaise % 100 >= 50 ? 1 : 0)
+
+  await db.batch([
+    db.prepare('UPDATE order_items SET qty = ?1 WHERE order_id = ?2 AND product_id = ?3').bind(newQty, orderId, productId),
+    db.prepare('UPDATE orders SET total = ?1 WHERE id = ?2').bind(newTotal, orderId),
+  ])
+
+  const [hydrated] = hydrateOrders([{ ...orderRow, total: newTotal }], updatedRows)
+  return { order: hydrated, oldQty, newQty }
+}
+
+/**
  * Deletes real (non-sample) orders older than `cutoffIso` cleanly with their items and idempotency rows.
  */
 export async function deleteOrdersOlderThan(db: D1Database, cutoffIso: string): Promise<number> {

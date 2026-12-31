@@ -831,7 +831,7 @@ export default function CreateOrderPage() {
       {zoomProduct && <ProductZoomModal product={zoomProduct} onClose={() => setZoomProduct(null)} />}
 
       <div className="flex flex-wrap items-center gap-2.5">
-        <label className="relative block min-w-[220px] flex-1">
+        <label className="relative block min-w-[220px] flex-1 max-md:w-full max-md:min-w-0 max-md:basis-full">
           <Search size={15} aria-hidden className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted" />
           <input
             value={q}
@@ -841,9 +841,23 @@ export default function CreateOrderPage() {
             className="h-10 w-full rounded-full border border-transparent bg-white pl-10 pr-4 text-[13px] text-ink outline-none focus:border-brand dark:bg-[#34353a]"
           />
         </label>
-        <Select variant="pill" ariaLabel={ta('brandLabel')} value={brand} onChange={setBrand} options={brandOptions} />
-        <Select variant="pill" ariaLabel={ta('categoryLabel')} value={categoryId} onChange={setCategoryId} options={categoryOptions} />
-        <button type="button" onClick={() => setView('basket')} className={`${btnPrimary} shrink-0`}>
+        <Select
+          variant="pill"
+          ariaLabel={ta('brandLabel')}
+          value={brand}
+          onChange={setBrand}
+          options={brandOptions}
+          className="max-md:min-w-0 max-md:flex-1 max-md:[&>button]:w-full"
+        />
+        <Select
+          variant="pill"
+          ariaLabel={ta('categoryLabel')}
+          value={categoryId}
+          onChange={setCategoryId}
+          options={categoryOptions}
+          className="max-md:min-w-0 max-md:flex-1 max-md:[&>button]:w-full"
+        />
+        <button type="button" onClick={() => setView('basket')} className={`${btnPrimary} shrink-0 max-md:w-full`}>
           {ta('coViewBasket')}
           {totalUnits > 0 && (
             <span className="rounded-full bg-white/25 px-2 py-0.5 text-[11.5px] font-extrabold text-white">{totalUnits}</span>

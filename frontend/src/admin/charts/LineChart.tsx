@@ -86,7 +86,7 @@ export default function LineChart({ data, title }: { data: DayPoint[]; title: st
   const hp = hover === null ? null : sorted[hover]
 
   return (
-    <div ref={wrap} className="viz-root relative w-full rounded-xl bg-white p-2 dark:bg-[#2b2c30]">
+    <div ref={wrap} className="viz-root relative w-full select-none rounded-xl bg-white p-2 [-webkit-touch-callout:none] dark:bg-[#2b2c30]">
       {/* Upper-right compact legend */}
       <div className="pointer-events-none absolute right-5 top-2 z-10 flex items-center gap-1.5 rounded-full bg-white/90 px-2.5 py-0.5 text-[11.5px] font-medium text-[#34495E] dark:bg-[#2b2c30]/90 dark:text-[#c9c9ce]">
         <span aria-hidden className="inline-flex items-center">

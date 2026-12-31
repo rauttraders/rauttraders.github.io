@@ -143,6 +143,8 @@ interface StoreApi extends StoreState {
   moveOrdersToShop: (orderIds: string[], shopId: string | null) => Promise<number>
   /** Admin: re-edit a single line item's unit price on an already placed order (recalculates HALF_UP total). */
   updateOrderItemPrice: (orderId: string, productId: string, price: number) => Promise<Order>
+  /** Admin: re-edit a single line item's quantity (1..999) on an already placed order (recalculates HALF_UP total). */
+  updateOrderItemQty: (orderId: string, productId: string, qty: number) => Promise<Order>
   deleteOrder: (id: string) => void
   /** Manual / periodic delta poll for new orders. */
   refreshOrders: () => Promise<void>
@@ -562,6 +564,23 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [refreshShops, toast],
   )
 
+  const updateOrderItemQty = useCallback(
+    async (orderId: string, productId: string, qty: number): Promise<Order> => {
+      const updated = await api<Order>(
+        `/admin/orders/${encodeURIComponent(orderId)}/items/${encodeURIComponent(productId)}/qty`,
+        {
+          method: 'PATCH',
+          body: { qty },
+        },
+      )
+      setOrders((prev) => prev.map((o) => (o.id === orderId ? updated : o)))
+      void refreshShops().catch(() => {})
+      toast.success(`Quantity updated on ${orderId}`)
+      return updated
+    },
+    [refreshShops, toast],
+  )
+
   const createManualOrder = useCallback(
     async (o: NewOrder): Promise<Order> => {
       const created = await api<Order>('/admin/orders', {
@@ -701,6 +720,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       moveOrderToShop,
       moveOrdersToShop,
       updateOrderItemPrice,
+      updateOrderItemQty,
       deleteOrder,
       refreshOrders,
       refreshAllOrders,
@@ -711,7 +731,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       exportJson,
       importJson,
     }),
-    [cat, orders, shops, ready, offline, saving, saveError, newOrders, retryLoad, retrySave, saveProduct, deleteProduct, saveCategory, deleteCategory, setSlides, saveBrand, deleteBrand, updateSettings, placeOrder, createManualOrder, createAdminOrder, refreshShops, createShop, renameShop, deleteShop, moveOrderToShop, moveOrdersToShop, updateOrderItemPrice, deleteOrder, refreshOrders, refreshAllOrders, deleteOrdersOlderThan, loadSampleOrders, clearSampleOrders, resetAll, exportJson, importJson],
+    [cat, orders, shops, ready, offline, saving, saveError, newOrders, retryLoad, retrySave, saveProduct, deleteProduct, saveCategory, deleteCategory, setSlides, saveBrand, deleteBrand, updateSettings, placeOrder, createManualOrder, createAdminOrder, refreshShops, createShop, renameShop, deleteShop, moveOrderToShop, moveOrdersToShop, updateOrderItemPrice, updateOrderItemQty, deleteOrder, refreshOrders, refreshAllOrders, deleteOrdersOlderThan, loadSampleOrders, clearSampleOrders, resetAll, exportJson, importJson],
   )
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

@@ -639,6 +639,27 @@ section('Re-edit unit price on already placed orders (isolated from catalogue & 
   const pubAfter = (await editAnon.get('/api/public')).data
   check('catalogue default prices untouched after bill re-edit', pubAfter.products.find((p) => p.id === 'p1')?.price === 30 && pubAfter.products.find((p) => p.id === 'p3')?.price === 40)
 
+  // Qty re-edit on the same already-placed order (p1 is 18.90×3 + p3 0.80×1 = 57.50 -> 58)
+  check('qty edit requires admin (401)', (await editAnon.patch(`/api/admin/orders/${ord.id}/items/p1/qty`, { qty: 5 })).status === 401)
+  check('qty edit rejects 0 (400)', (await editOwner.patch(`/api/admin/orders/${ord.id}/items/p1/qty`, { qty: 0 })).status === 400)
+  check('qty edit rejects negative (400)', (await editOwner.patch(`/api/admin/orders/${ord.id}/items/p1/qty`, { qty: -2 })).status === 400)
+  check('qty edit rejects decimal 1.5 (400)', (await editOwner.patch(`/api/admin/orders/${ord.id}/items/p1/qty`, { qty: 1.5 })).status === 400)
+  check('qty edit rejects 1000 (400)', (await editOwner.patch(`/api/admin/orders/${ord.id}/items/p1/qty`, { qty: 1000 })).status === 400)
+  check('qty edit rejects string (400)', (await editOwner.patch(`/api/admin/orders/${ord.id}/items/p1/qty`, { qty: 'two' })).status === 400)
+  check('qty edit rejects unknown order (404)', (await editOwner.patch('/api/admin/orders/RT-999999/items/p1/qty', { qty: 2 })).status === 404)
+  check('qty edit rejects unknown product (404)', (await editOwner.patch(`/api/admin/orders/${ord.id}/items/missing-item/qty`, { qty: 2 })).status === 404)
+
+  const q1 = await editOwner.patch(`/api/admin/orders/${ord.id}/items/p1/qty`, { qty: 5 })
+  // 18.90 × 5 + 0.80 × 1 = 94.50 + 0.80 = 95.30 -> ₹95 (HALF_UP down)
+  check('edit p1 qty to 5 updates total to ₹95 and keeps unit price ₹18.90', q1.status === 200 && q1.data.total === 95 && q1.data.items.find((i) => i.id === 'p1')?.qty === 5 && q1.data.items.find((i) => i.id === 'p1')?.price === 18.9, JSON.stringify(q1.data))
+  check('qty edit preserves customer, shopId & createdAt', q1.data.shopId === shop.id && q1.data.createdAt === ord.createdAt && q1.data.customer?.name === 'Amit')
+
+  const auditsAfterQty = (await editOwner.get('/api/admin/audit')).data
+  check('qty edit recorded in audit log', auditsAfterQty.some((a) => a.action === 'order.qty.edit' && a.detail === `${ord.id} p1: 3 -> 5`))
+
+  const shopAfterQty = (await editOwner.get('/api/admin/shops')).data.find((s) => s.id === shop.id)
+  check('shop aggregate updated to ₹95 after qty edit', shopAfterQty?.totalRevenue === 95 && shopAfterQty?.orderCount === 1, JSON.stringify(shopAfterQty))
+
   // Cleanup
   await editOwner.del(`/api/admin/orders/${ord.id}`)
   await editOwner.del(`/api/admin/shops/${shop.id}`)

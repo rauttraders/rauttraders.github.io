@@ -102,7 +102,7 @@ export function OrderRow({
   onReceipt: () => void
   onMove: () => void
 }) {
-  const { deleteOrder, updateOrderItemPrice } = useStore()
+  const { deleteOrder, updateOrderItemPrice, updateOrderItemQty } = useStore()
   const { ta } = useAdminI18n()
   const confirm = useConfirm()
   const toast = useToast()
@@ -111,8 +111,19 @@ export function OrderRow({
   const [priceDraft, setPriceDraft] = useState('')
   const [priceErr, setPriceErr] = useState('')
   const [savingPrice, setSavingPrice] = useState(false)
+  const [editQtyItemId, setEditQtyItemId] = useState<string | null>(null)
+  const [qtyDraft, setQtyDraft] = useState('')
+  const [qtyErr, setQtyErr] = useState('')
+  const [savingQty, setSavingQty] = useState(false)
+
+  const cancelQtyEdit = () => {
+    setEditQtyItemId(null)
+    setQtyDraft('')
+    setQtyErr('')
+  }
 
   const startPriceEdit = (productId: string, currentPrice: number) => {
+    cancelQtyEdit()
     setEditItemId(productId)
     setPriceDraft(String(currentPrice))
     setPriceErr('')
@@ -122,6 +133,13 @@ export function OrderRow({
     setEditItemId(null)
     setPriceDraft('')
     setPriceErr('')
+  }
+
+  const startQtyEdit = (productId: string, currentQty: number) => {
+    cancelPriceEdit()
+    setEditQtyItemId(productId)
+    setQtyDraft(String(currentQty))
+    setQtyErr('')
   }
 
   const savePriceEdit = async (productId: string) => {
@@ -144,6 +162,29 @@ export function OrderRow({
       setPriceErr((err as Error).message || ta('coFixPricesError'))
     } finally {
       setSavingPrice(false)
+    }
+  }
+
+  const saveQtyEdit = async (productId: string) => {
+    const trimmed = qtyDraft.trim()
+    if (!/^\d+$/.test(trimmed)) {
+      setQtyErr('Enter a whole number (1–999)')
+      return
+    }
+    const parsed = Number(trimmed)
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 999) {
+      setQtyErr('Enter a whole number (1–999)')
+      return
+    }
+    setSavingQty(true)
+    setQtyErr('')
+    try {
+      await updateOrderItemQty(order.id, productId, parsed)
+      cancelQtyEdit()
+    } catch (err) {
+      setQtyErr((err as Error).message || 'Could not update quantity')
+    } finally {
+      setSavingQty(false)
     }
   }
   const u = units(order)
@@ -202,9 +243,13 @@ export function OrderRow({
             <span className="block text-xs text-muted max-md:mt-0.5 max-md:text-[10.5px] max-md:leading-snug">
               {dateOnly(order.createdAt)} · {time(order.createdAt)} · {order.items.length} {order.items.length === 1 ? ta('productWord') : ta('productsWord')} · {u} {u === 1 ? ta('unitWord') : ta('unitsWord')}
               {shopName && (
-                <span className="ml-1.5 inline-flex items-center gap-1 rounded-full bg-brand/10 px-2 py-0.5 align-middle text-[10.5px] font-bold text-brand dark:bg-brand/20">
-                  <Store size={10} aria-hidden /> {shopName}
-                </span>
+                <>
+                  {' · '}
+                  <span className="inline-flex items-center gap-1 align-middle font-semibold text-ink/80">
+                    <Store size={11} aria-hidden className="shrink-0 text-brand max-md:h-2.5 max-md:w-2.5" />
+                    {shopName}
+                  </span>
+                </>
               )}
             </span>
           </span>
@@ -238,13 +283,85 @@ export function OrderRow({
                   const trimmed = priceDraft.trim()
                   const draftValid = isEditing && /^\d+(\.\d{1,2})?$/.test(trimmed) && Number(trimmed) >= 0 && Number(trimmed) <= MAX_PRICE
                   const shownUnit = draftValid ? Number(trimmed) : i.price
+
+                  const isEditingQty = editQtyItemId === i.id
+                  const trimmedQty = qtyDraft.trim()
+                  const qtyDraftValid = isEditingQty && /^\d+$/.test(trimmedQty) && Number(trimmedQty) >= 1 && Number(trimmedQty) <= 999
+                  const shownQty = qtyDraftValid ? Number(trimmedQty) : i.qty
                   return (
                     <tr key={i.id} className="border-t border-[#f1f1f4] dark:border-[#45464c]">
                       <td className="py-2 pr-3 text-ink">
                         <span className="font-semibold">{i.name}</span>
                         <span className="block text-xs text-muted">{i.company}{i.size && i.size !== '0' ? ` · ${i.size}` : ''}</span>
                       </td>
-                      <td className="py-2 text-right text-ink">{i.qty}</td>
+                      <td className="py-2 text-right text-ink">
+                        {isEditingQty ? (
+                          <div className="inline-flex flex-col items-end gap-1">
+                            <div className="inline-flex items-center gap-1">
+                              <input
+                                type="text"
+                                inputMode="numeric"
+                                autoFocus
+                                value={qtyDraft}
+                                disabled={savingQty}
+                                aria-label={`Edit quantity for ${i.name}`}
+                                aria-invalid={!!qtyErr}
+                                onChange={(e) => {
+                                  setQtyDraft(e.target.value)
+                                  if (qtyErr) setQtyErr('')
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault()
+                                    void saveQtyEdit(i.id)
+                                  } else if (e.key === 'Escape') {
+                                    cancelQtyEdit()
+                                  }
+                                }}
+                                className={`h-7 w-14 rounded-lg border bg-white px-2 text-right text-[12.5px] font-semibold text-ink outline-none dark:bg-[#2b2c30] ${
+                                  qtyErr ? 'border-[#c62f2c]' : 'border-brand focus:shadow-[0_0_0_2px_rgba(239,83,80,0.18)]'
+                                }`}
+                              />
+                              <button
+                                type="button"
+                                disabled={savingQty}
+                                aria-label={`Save quantity for ${i.name}`}
+                                onClick={() => void saveQtyEdit(i.id)}
+                                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border-0 bg-brand text-white transition-colors hover:bg-brand-hover disabled:opacity-50"
+                              >
+                                <Check size={13} strokeWidth={2.75} aria-hidden />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={savingQty}
+                                aria-label="Cancel quantity edit"
+                                onClick={cancelQtyEdit}
+                                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border-0 bg-black/5 text-muted transition-colors hover:bg-black/10 hover:text-ink dark:bg-white/10"
+                              >
+                                <X size={13} aria-hidden />
+                              </button>
+                            </div>
+                            {qtyErr && (
+                              <span role="alert" className="text-[11px] font-semibold text-[#c62f2c]">
+                                {qtyErr}
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="inline-flex items-center justify-end gap-1.5">
+                            <span>{i.qty}</span>
+                            <button
+                              type="button"
+                              onClick={() => startQtyEdit(i.id, i.qty)}
+                              aria-label={`Edit quantity for ${i.name}`}
+                              title={`Edit quantity for ${i.name}`}
+                              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-muted transition-colors hover:bg-brand/10 hover:text-brand"
+                            >
+                              <Pencil size={12} aria-hidden />
+                            </button>
+                          </span>
+                        )}
+                      </td>
                       <td className="py-2 text-right text-ink">
                         {isEditing ? (
                           <div className="inline-flex flex-col items-end gap-1">
@@ -314,7 +431,7 @@ export function OrderRow({
                           </span>
                         )}
                       </td>
-                      <td className="py-2 text-right font-semibold text-ink">{formatINRExact(i.qty * shownUnit)}</td>
+                      <td className="py-2 text-right font-semibold text-ink">{formatINRExact(shownQty * shownUnit)}</td>
                     </tr>
                   )
                 })}
@@ -661,7 +778,7 @@ export default function OrdersPage() {
       </div>
 
       <div className="flex flex-wrap items-center gap-2.5">
-        <label className="relative block min-w-[220px] flex-1">
+        <label className="relative block min-w-[220px] flex-1 max-md:w-full max-md:min-w-0 max-md:basis-full">
           <Search size={15} aria-hidden className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted" />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={ta('searchOrdersPlaceholder')} aria-label={ta('searchOrdersPlaceholder')} className="h-10 w-full rounded-full border border-transparent bg-white pl-10 pr-4 text-[13px] text-ink outline-none focus:border-brand dark:bg-[#34353a]" />
         </label>

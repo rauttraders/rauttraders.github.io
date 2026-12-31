@@ -4,7 +4,7 @@ import { audit, recentAudit } from '../../db/audit'
 import { assertNotLocked, clearAttempts, registerFailure } from '../../db/attempts'
 import { readCatalogue, writeCatalogue } from '../../db/catalogue'
 import { externalizeImages } from '../../db/images'
-import { clearSampleOrders, deleteOrder, deleteOrdersOlderThan, importOrders, listOrders, listOrdersSince, placeAdminOrder, updateOrderItemPrice, wipeOrders } from '../../db/orders'
+import { clearSampleOrders, deleteOrder, deleteOrdersOlderThan, importOrders, listOrders, listOrdersSince, placeAdminOrder, updateOrderItemPrice, updateOrderItemQty, wipeOrders } from '../../db/orders'
 import { createSession, endOtherSessions, endSession, SESSION_MS } from '../../db/sessions'
 import { assignOrderShop, assignOrdersShop, createShop, deleteShop, findShopById, importShops, listShops, renameShop } from '../../db/shops'
 import type { AdminRow, AppEnv, Env } from '../../env'
@@ -304,6 +304,22 @@ adminRoutes.patch('/orders/:id/items/:productId/price', async (c) => {
   const res = await updateOrderItemPrice(c.env.DB, id, productId, newPrice)
   if (Math.round((res.oldPrice + Number.EPSILON) * 100) !== Math.round((res.newPrice + Number.EPSILON) * 100)) {
     await audit(c.env.DB, c.get('admin').username, 'order.price.edit', `${id} ${productId}: ${res.oldPrice} -> ${res.newPrice}`)
+  }
+  return c.json(res.order)
+})
+
+// Re-edit a single line item's quantity (whole number 1..999) on an already placed order with HALF_UP total recalc.
+adminRoutes.patch('/orders/:id/items/:productId/qty', async (c) => {
+  const id = c.req.param('id')
+  if (!/^RT-\d{1,9}$/.test(id)) throw new HttpError(404, 'Order not found')
+  const productId = cleanId(c.req.param('productId'), 'product')
+  const b = await bodyOf(c)
+  if (typeof b.qty !== 'number' || !Number.isInteger(b.qty) || b.qty < 1 || b.qty > 999) {
+    throw new HttpError(400, 'Quantity must be a whole number between 1 and 999.')
+  }
+  const res = await updateOrderItemQty(c.env.DB, id, productId, b.qty)
+  if (res.oldQty !== res.newQty) {
+    await audit(c.env.DB, c.get('admin').username, 'order.qty.edit', `${id} ${productId}: ${res.oldQty} -> ${res.newQty}`)
   }
   return c.json(res.order)
 })
