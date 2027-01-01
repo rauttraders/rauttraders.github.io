@@ -245,33 +245,79 @@ function readLastBackup(): string | null {
 
 function DataCard() {
   const confirm = useConfirm()
-  const { exportJson, importJson } = useStore()
+  const { exportJson, exportImagesZip, importJson } = useStore()
   const toast = useToast()
   const { logout } = useAuth()
   const { ta } = useAdminI18n()
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const [lastBackup, setLastBackup] = useState<string | null>(readLastBackup)
+  const [busy, setBusy] = useState(false)
+  const [progress, setProgress] = useState('')
+  const [imagesZip, setImagesZip] = useState<{ url: string; filename: string; count: number; totalBytes: number } | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (imagesZip?.url) URL.revokeObjectURL(imagesZip.url)
+    }
+  }, [imagesZip])
 
   const backupAgeDays = lastBackup ? Math.floor((Date.now() - Date.parse(lastBackup)) / 86_400_000) : null
   const backupStale = backupAgeDays === null || backupAgeDays >= 14
 
+  const triggerDownload = (url: string, filename: string) => {
+    const a = document.createElement('a')
+    a.href = url
+    a.download = filename
+    a.click()
+  }
+
   const download = async () => {
+    if (busy) return
+    setBusy(true)
+    setMsg(null)
+    setProgress('Preparing database backup…')
+    if (imagesZip?.url) {
+      URL.revokeObjectURL(imagesZip.url)
+      setImagesZip(null)
+    }
+    const dateTag = new Date().toISOString().slice(0, 10)
     try {
-      const url = URL.createObjectURL(new Blob([await exportJson()], { type: 'application/json' }))
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `raut-traders-backup-${new Date().toISOString().slice(0, 10)}.json`
-      a.click()
-      URL.revokeObjectURL(url)
+      // 1. Download restore-ready DB JSON backup immediately
+      const jsonText = await exportJson()
+      const jsonUrl = URL.createObjectURL(new Blob([jsonText], { type: 'application/json' }))
+      triggerDownload(jsonUrl, `raut-traders-backup-${dateTag}.json`)
+      setTimeout(() => URL.revokeObjectURL(jsonUrl), 5000)
+
+      // 2. Fetch uploaded images in safe batches and download as a ZIP archive
+      setProgress('Downloading images…')
+      const { blob, count, totalBytes } = await exportImagesZip((done, total) => {
+        setProgress(total > 0 ? `Downloading images… ${done} / ${total}` : 'No uploaded images to pack')
+      })
+
       const nowIso = new Date().toISOString()
       try { localStorage.setItem('rt-last-backup', nowIso) } catch { /* ignore */ }
       setLastBackup(nowIso)
-      setMsg({ ok: true, text: 'Backup downloaded.' })
-      toast.success('Backup downloaded')
+
+      if (count > 0) {
+        const zipName = `raut-traders-images-${dateTag}.zip`
+        const zipUrl = URL.createObjectURL(blob)
+        setImagesZip({ url: zipUrl, filename: zipName, count, totalBytes })
+        triggerDownload(zipUrl, zipName)
+        const mb = (totalBytes / (1024 * 1024)).toFixed(1)
+        const summary = `DB backup + ${count} images (${mb} MB ZIP) downloaded.`
+        setMsg({ ok: true, text: summary })
+        toast.success(summary)
+      } else {
+        setMsg({ ok: true, text: 'DB backup downloaded (no uploaded images stored).' })
+        toast.success('DB backup downloaded')
+      }
     } catch (e) {
       const text = (e as Error).message
       setMsg({ ok: false, text })
       toast.error(text)
+    } finally {
+      setBusy(false)
+      setProgress('')
     }
   }
   const restore = async (f?: File) => {
@@ -289,7 +335,7 @@ function DataCard() {
   return (
     <Card>
       <PanelHeader icon={Download} title={ta('backupTitle')} subtitle={ta('backupSub')} />
-      <p className="mb-3 mt-0 text-[13px] text-muted">{ta('backupDesc')}</p>
+      <p className="mb-3 mt-0 text-[13px] text-muted">{ta('backupDesc')} Downloads both the database (.json) and all uploaded images (.zip).</p>
       <p className={`mb-4 mt-0 text-[12.5px] font-semibold ${backupStale ? 'text-[#8a5a00] dark:text-[#f0c56b]' : 'text-[#1c6b3c] dark:text-[#7fd6a1]'}`}>
         {ta('lastBackupLabel')}{' '}
         {lastBackup
@@ -297,13 +343,27 @@ function DataCard() {
           : ta('backupNever')}
       </p>
       <div className="flex flex-wrap items-center gap-3">
-        <button type="button" className={btnPrimary} onClick={() => void download()}>{ta('downloadBackupBtn')} <span aria-hidden className="h-4 w-px shrink-0 bg-white/40" /> <Download size={15} aria-hidden /></button>
+        <button type="button" disabled={busy} className={btnPrimary} onClick={() => void download()}>
+          {busy ? (progress || 'Preparing…') : ta('downloadBackupBtn')} <span aria-hidden className="h-4 w-px shrink-0 bg-white/40" /> <Download size={15} aria-hidden />
+        </button>
         <label className={btnSoft}>
           {ta('restoreFromFileBtn')} <span aria-hidden className="h-4 w-px shrink-0 bg-current opacity-30" /> <Upload size={15} aria-hidden />
           <input type="file" accept="application/json,.json" className="sr-only" onChange={(e) => { void restore(e.target.files?.[0]); e.target.value = '' }} />
         </label>
         <button type="button" className={`${btnDanger} ml-auto max-sm:ml-0`} onClick={logout}>{ta('signOut')} <span aria-hidden className="h-4 w-px shrink-0 bg-current opacity-30" /> <LogOut size={15} aria-hidden /></button>
       </div>
+      {imagesZip && (
+        <div className="mt-3 flex flex-wrap items-center gap-2 text-[12.5px] text-muted">
+          <span>If the images ZIP did not start automatically:</span>
+          <a
+            href={imagesZip.url}
+            download={imagesZip.filename}
+            className="font-semibold text-brand underline underline-offset-2 hover:opacity-80"
+          >
+            Save {imagesZip.filename} ({imagesZip.count} images, {(imagesZip.totalBytes / (1024 * 1024)).toFixed(1)} MB)
+          </a>
+        </div>
+      )}
       {msg && (msg.ok ? <p className="mb-0 mt-3"><Ok>{msg.text}</Ok></p> : <p role="alert" className="mb-0 mt-3 text-[13px] font-semibold text-[#c62f2c]">{msg.text}</p>)}
     </Card>
   )

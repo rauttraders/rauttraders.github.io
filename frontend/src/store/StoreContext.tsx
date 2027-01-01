@@ -5,6 +5,7 @@ import { defaultSettings } from '../data/company'
 import { flushPendingOrdersOnce } from '../hooks/usePendingOrders'
 import { upgradeRecentOrder } from '../hooks/useRecentOrders'
 import { api } from '../lib/api'
+import { buildZipBlob, type ZipEntry } from '../lib/zip'
 import { imageFromStored, imageToStored, makeSampleOrders, seedLogoFor, slugify } from './seed'
 import type { Brand, Category, Order, OrderCustomerInfo, OrderItem, Product, Settings, Shop, Slide, StoreState } from './types'
 
@@ -157,6 +158,8 @@ interface StoreApi extends StoreState {
   resetAll: () => void
   /** All catalogue and order data as a JSON string (for backups). */
   exportJson: () => Promise<string>
+  /** All uploaded images bundled as a ZIP archive (for full backups alongside the JSON file). */
+  exportImagesZip: (onProgress?: (done: number, total: number) => void) => Promise<{ blob: Blob; count: number; totalBytes: number }>
   /** Replace everything from a backup. Returns an error message, or null on success. */
   importJson: (text: string) => Promise<string | null>
 }
@@ -669,6 +672,78 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   // ---- backup / restore
   const exportJson = useCallback(async () => JSON.stringify(await api('/admin/backup'), null, 2), [])
+  const exportImagesZip = useCallback(
+    async (onProgress?: (done: number, total: number) => void): Promise<{ blob: Blob; count: number; totalBytes: number }> => {
+      interface ImagePage {
+        total: number
+        offset: number
+        hasMore: boolean
+        images: { id: string; mime: string; size: number; base64: string }[]
+      }
+      const extOf = (mime: string) =>
+        mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : mime === 'image/gif' ? 'gif' : 'jpg'
+      const fromB64 = (b64: string): Uint8Array => {
+        const bin = atob(b64)
+        const bytes = new Uint8Array(bin.length)
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+        return bytes
+      }
+
+      const entries: ZipEntry[] = []
+      const manifestItems: { id: string; file: string; mime: string; size: number; refs: string[] }[] = []
+      const refsByImage = new Map<string, string[]>()
+      const addRef = (url: string, label: string) => {
+        if (!url.startsWith('/uploads/')) return
+        const id = url.slice('/uploads/'.length).split('.')[0]
+        const list = refsByImage.get(id) ?? []
+        list.push(label)
+        refsByImage.set(id, list)
+      }
+      for (const p of cat.products) addRef(p.image, `product:${p.id}:${p.name}`)
+      for (const b of cat.brands) addRef(b.logo, `brand:${b.id}:${b.name}`)
+      for (const s of cat.slides) addRef(s.image, `slide:${s.id}:${s.title}`)
+
+      const LIMIT = 25
+      let offset = 0
+      let total = 0
+      let totalBytes = 0
+      while (true) {
+        const page = await api<ImagePage>(`/admin/backup/images?offset=${offset}&limit=${LIMIT}`)
+        total = page.total
+        for (const img of page.images) {
+          const bytes = fromB64(img.base64)
+          const file = `images/${img.id}.${extOf(img.mime)}`
+          entries.push({ name: file, data: bytes })
+          manifestItems.push({
+            id: img.id,
+            file,
+            mime: img.mime,
+            size: img.size,
+            refs: refsByImage.get(img.id) ?? [],
+          })
+          totalBytes += bytes.byteLength
+        }
+        offset += page.images.length
+        onProgress?.(offset, total)
+        if (!page.hasMore || page.images.length === 0) break
+      }
+
+      const manifest = JSON.stringify(
+        {
+          app: 'raut-traders-images',
+          exportedAt: new Date().toISOString(),
+          count: manifestItems.length,
+          totalBytes,
+          images: manifestItems,
+        },
+        null,
+        2,
+      )
+      entries.unshift({ name: 'manifest.json', data: new TextEncoder().encode(manifest) })
+      return { blob: buildZipBlob(entries), count: manifestItems.length, totalBytes }
+    },
+    [cat.products, cat.brands, cat.slides],
+  )
   const importJson = useCallback(
     async (text: string) => {
       try {
@@ -729,9 +804,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       clearSampleOrders,
       resetAll,
       exportJson,
+      exportImagesZip,
       importJson,
     }),
-    [cat, orders, shops, ready, offline, saving, saveError, newOrders, retryLoad, retrySave, saveProduct, deleteProduct, saveCategory, deleteCategory, setSlides, saveBrand, deleteBrand, updateSettings, placeOrder, createManualOrder, createAdminOrder, refreshShops, createShop, renameShop, deleteShop, moveOrderToShop, moveOrdersToShop, updateOrderItemPrice, updateOrderItemQty, deleteOrder, refreshOrders, refreshAllOrders, deleteOrdersOlderThan, loadSampleOrders, clearSampleOrders, resetAll, exportJson, importJson],
+    [cat, orders, shops, ready, offline, saving, saveError, newOrders, retryLoad, retrySave, saveProduct, deleteProduct, saveCategory, deleteCategory, setSlides, saveBrand, deleteBrand, updateSettings, placeOrder, createManualOrder, createAdminOrder, refreshShops, createShop, renameShop, deleteShop, moveOrderToShop, moveOrdersToShop, updateOrderItemPrice, updateOrderItemQty, deleteOrder, refreshOrders, refreshAllOrders, deleteOrdersOlderThan, loadSampleOrders, clearSampleOrders, resetAll, exportJson, exportImagesZip, importJson],
   )
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

@@ -1,11 +1,13 @@
 import { Hono } from 'hono'
 import { readCatalogue, writeCatalogue } from '../db/catalogue'
+import { audit } from '../db/audit'
 import { externalizeImages, readImage } from '../db/images'
 import { hit } from '../db/limits'
 import { findIdempotent, placeOrder, type Idempotency } from '../db/orders'
 import type { AppEnv } from '../env'
+import { buildBackupPayload } from '../lib/backup'
 import { cleanCatalogue, cleanOrderCustomer, cleanOrderLines } from '../lib/clean'
-import { sha256Hex } from '../lib/crypto'
+import { sha256Hex, timingSafeEqual } from '../lib/crypto'
 import { HttpError } from '../lib/http'
 import { KB, MB, maxBody, rateLimit } from '../middleware/limits'
 import { clientIp } from '../middleware/security'
@@ -121,6 +123,26 @@ publicRoutes.post('/orders', maxBody(32 * KB), async (c) => {
     return c.json({ id: placed.id, total: placed.total, createdAt: placed.createdAt, items: placed.items }, 200)
   }
   return c.json({ id: placed.id, total: placed.total, createdAt: placed.createdAt, items: placed.items }, 201)
+})
+
+/**
+ * Read-only backup export for scheduled off-site backups (e.g. GitHub Actions at 9:00 PM IST).
+ * Guarded by a dedicated BACKUP_API_TOKEN secret (24+ chars, constant-time compare).
+ * Never exposes admin password hashes, sessions, rate-limit tables, or image BLOBs, and cannot mutate any data.
+ */
+publicRoutes.get('/backup/export', rateLimit((e) => e.LOGIN_LIMITER), async (c) => {
+  const configured = c.env.BACKUP_API_TOKEN ?? ''
+  if (configured.length < 24) {
+    throw new HttpError(503, 'Automated backup export is not configured.')
+  }
+  const header = c.req.header('Authorization') ?? ''
+  const match = /^Bearer (\S+)$/.exec(header)
+  if (!match || !timingSafeEqual(match[1], configured)) {
+    throw new HttpError(401, 'Unauthorized')
+  }
+  const payload = await buildBackupPayload(c.env.DB)
+  await audit(c.env.DB, 'backup-bot', 'backup.export', `${payload.orders.length} orders`)
+  return c.json(payload)
 })
 
 /** Images stored in the database. Immutable (the id is the SHA-256 of the bytes), so browsers and the edge cache them forever. */

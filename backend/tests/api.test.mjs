@@ -664,3 +664,25 @@ section('Re-edit unit price on already placed orders (isolated from catalogue & 
   await editOwner.del(`/api/admin/orders/${ord.id}`)
   await editOwner.del(`/api/admin/shops/${shop.id}`)
 }
+
+section('Automated backup export guard & paginated image backup API')
+{
+  const bkOwner = new Client('198.51.100.207')
+  bkOwner.token = owner.token
+  const bkAnon = new Client('198.51.100.208')
+
+  // Without BACKUP_API_TOKEN configured, the scheduled export endpoint fails closed (503) and leaks no data.
+  const expNoCfg = await bkAnon.get('/api/backup/export')
+  check('GET /api/backup/export fails closed with 503 when BACKUP_API_TOKEN is unset', expNoCfg.status === 503, JSON.stringify(expNoCfg.data))
+
+  // Paginated image backup endpoint requires admin auth.
+  check('GET /api/admin/backup/images requires admin (401)', (await bkAnon.get('/api/admin/backup/images')).status === 401)
+
+  const page1 = await bkOwner.get('/api/admin/backup/images?offset=0&limit=1')
+  check('image backup page 1 returns total >= 1 and 1 image', page1.status === 200 && page1.data.total >= 1 && page1.data.images.length === 1, JSON.stringify({ status: page1.status, total: page1.data?.total, len: page1.data?.images?.length }))
+  const firstImg = page1.data.images[0]
+  check('image backup entry has sha256 id, mime, size, and valid base64 PNG/image bytes', /^[0-9a-f]{64}$/.test(firstImg.id) && firstImg.mime.startsWith('image/') && firstImg.size > 0 && typeof firstImg.base64 === 'string' && Buffer.from(firstImg.base64, 'base64').byteLength === firstImg.size)
+
+  const pastEnd = await bkOwner.get(`/api/admin/backup/images?offset=${page1.data.total + 10}&limit=25`)
+  check('image backup past-end offset returns empty array with hasMore=false', pastEnd.status === 200 && pastEnd.data.images.length === 0 && pastEnd.data.hasMore === false)
+}

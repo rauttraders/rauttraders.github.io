@@ -1,4 +1,4 @@
-import { sha256Hex } from '../lib/crypto'
+import { bytesToBase64, sha256Hex } from '../lib/crypto'
 import { HttpError } from '../lib/http'
 import { imageSize, MAX_PIXELS, MAX_SIDE } from '../lib/imageInfo'
 
@@ -63,6 +63,50 @@ export async function readImage(db: D1Database, id: string): Promise<{ mime: str
   const r = await db.prepare('SELECT mime, bytes FROM images WHERE id = ?1').bind(id).first<{ mime: string; bytes: ArrayBuffer | number[] }>()
   if (!r) return null
   return { mime: r.mime, bytes: Array.isArray(r.bytes) ? new Uint8Array(r.bytes) : new Uint8Array(r.bytes) }
+}
+
+export interface BackupImageEntry {
+  id: string
+  mime: string
+  size: number
+  base64: string
+}
+
+/**
+ * Reads stored images in deterministic pages (ordered by id) for full client-side ZIP backup.
+ * Keeps each response small so neither D1 nor Worker memory hits free-plan limits.
+ */
+export async function listImagesBatch(
+  db: D1Database,
+  offset = 0,
+  limit = 25,
+): Promise<{ total: number; offset: number; hasMore: boolean; images: BackupImageEntry[] }> {
+  const safeOffset = Math.max(0, Math.floor(offset))
+  const safeLimit = Math.min(40, Math.max(1, Math.floor(limit)))
+  const countRow = await db.prepare('SELECT COUNT(*) AS n FROM images').first<{ n: number }>()
+  const total = Number(countRow?.n ?? 0)
+  if (safeOffset >= total) {
+    return { total, offset: safeOffset, hasMore: false, images: [] }
+  }
+  const res = await db
+    .prepare('SELECT id, mime, size, bytes FROM images ORDER BY id ASC LIMIT ?1 OFFSET ?2')
+    .bind(safeLimit, safeOffset)
+    .all<{ id: string; mime: string; size: number; bytes: ArrayBuffer | number[] }>()
+  const images: BackupImageEntry[] = (res.results ?? []).map((r) => {
+    const raw = Array.isArray(r.bytes) ? new Uint8Array(r.bytes) : new Uint8Array(r.bytes)
+    return {
+      id: r.id,
+      mime: r.mime,
+      size: Number(r.size) || raw.byteLength,
+      base64: bytesToBase64(raw),
+    }
+  })
+  return {
+    total,
+    offset: safeOffset,
+    hasMore: safeOffset + images.length < total,
+    images,
+  }
 }
 
 /** Removes stored images that nothing refers to any more (older than a day, so a save in progress is safe). */

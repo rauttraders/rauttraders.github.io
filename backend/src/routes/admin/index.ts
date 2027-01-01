@@ -3,11 +3,12 @@ import { countAdmins, createAdmin, findAdminByUsername, setPasswordHash, updateA
 import { audit, recentAudit } from '../../db/audit'
 import { assertNotLocked, clearAttempts, registerFailure } from '../../db/attempts'
 import { readCatalogue, writeCatalogue } from '../../db/catalogue'
-import { externalizeImages } from '../../db/images'
+import { externalizeImages, listImagesBatch } from '../../db/images'
 import { clearSampleOrders, deleteOrder, deleteOrdersOlderThan, importOrders, listOrders, listOrdersSince, placeAdminOrder, updateOrderItemPrice, updateOrderItemQty, wipeOrders } from '../../db/orders'
 import { createSession, endOtherSessions, endSession, SESSION_MS } from '../../db/sessions'
 import { assignOrderShop, assignOrdersShop, createShop, deleteShop, findShopById, importShops, listShops, renameShop } from '../../db/shops'
 import type { AdminRow, AppEnv, Env } from '../../env'
+import { buildBackupPayload } from '../../lib/backup'
 import { cleanAdminOrderLines, cleanCatalogue, cleanImportOrders, cleanImportShops, cleanOrderCustomer } from '../../lib/clean'
 import { dummyHash, hashPassword, iterationsFrom, needsRehash, verifyPassword } from '../../lib/crypto'
 import { HttpError, str } from '../../lib/http'
@@ -363,9 +364,19 @@ adminRoutes.delete('/orders/:id', async (c) => {
 
 // ───────────── backup / restore ─────────────
 adminRoutes.get('/backup', async (c) => {
-  const [catalogue, orders, shops] = await Promise.all([readCatalogue(c.env.DB, false), listOrders(c.env.DB, 100000), listShops(c.env.DB)])
-  await audit(c.env.DB, c.get('admin').username, 'backup.download', `${orders.length} orders`)
-  return c.json({ app: 'raut-traders', exportedAt: new Date().toISOString(), products: catalogue.products, categories: catalogue.categories, brands: catalogue.brands, slides: catalogue.slides, settings: catalogue.settings, shops, orders })
+  const payload = await buildBackupPayload(c.env.DB)
+  await audit(c.env.DB, c.get('admin').username, 'backup.download', `${payload.orders.length} orders`)
+  return c.json(payload)
+})
+
+// Paginated read-only image export so the admin Download Backup button can bundle all images into a ZIP without hitting /uploads rate limits.
+adminRoutes.get('/backup/images', async (c) => {
+  const rawOffset = Number(c.req.query('offset') ?? '0')
+  const rawLimit = Number(c.req.query('limit') ?? '25')
+  const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? Math.floor(rawOffset) : 0
+  const limit = Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(40, Math.floor(rawLimit)) : 25
+  const page = await listImagesBatch(c.env.DB, offset, limit)
+  return c.json(page)
 })
 
 adminRoutes.post('/restore', async (c) => {
