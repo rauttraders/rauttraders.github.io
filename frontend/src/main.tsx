@@ -25,6 +25,7 @@ import SlidesPage from './admin/pages/SlidesPage'
 import SettingsPage from './admin/pages/SettingsPage'
 import ShopsPage from './admin/pages/ShopsPage'
 import InboxPage from './admin/pages/InboxPage'
+import LabTestPage from './admin/pages/LabTestPage'
 import { StoreProvider } from './store/StoreContext'
 import { blockFramedPage, isFramed, purgeLegacyStorage } from './lib/legacy'
 
@@ -62,6 +63,7 @@ createRoot(document.getElementById('root')!).render(
               <Route path="categories" element={<CategoriesPage />} />
               <Route path="whatsapp" element={<WhatsAppPage />} />
               <Route path="slider" element={<SlidesPage />} />
+              <Route path="lab" element={<LabTestPage />} />
               <Route path="account" element={<AccountPage />} />
               <Route path="settings" element={<SettingsPage />} />
               <Route path="inbox" element={<InboxPage />} />
