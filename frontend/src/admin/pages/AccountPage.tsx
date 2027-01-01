@@ -1,5 +1,6 @@
-import { Camera, Check, Crop, Download, Eraser, Eye, EyeOff, KeyRound, Languages, LogOut, Palette, Save, SlidersHorizontal, Trash2, Upload, UserRound } from 'lucide-react'
+import { Camera, Check, ChevronDown, Crop, Database, Download, Eraser, Eye, EyeOff, Images, KeyRound, Languages, LogOut, Palette, Save, SlidersHorizontal, Trash2, Upload, UserRound } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useConfirm } from '../../components/ui/ConfirmDialog'
 import { useToast } from '../../components/ui/Toast'
 import { useTheme } from '../../hooks/useTheme'
@@ -13,6 +14,7 @@ import { btnDanger, btnPrimary, btnSoft, Card, PanelHeader } from '../ui/Card'
 import { TextInput } from '../ui/Inputs'
 import LanguagePills from '../ui/LanguagePills'
 import Select from '../ui/Select'
+import { usePopover } from '../ui/usePopover'
 import { validateBackupFile, validateEmail, validatePassword, validateUsername } from '../../lib/validation'
 
 /** 0–4 score from length and character variety. */
@@ -249,9 +251,10 @@ function DataCard() {
   const toast = useToast()
   const { logout } = useAuth()
   const { ta } = useAdminI18n()
+  const menu = usePopover<HTMLButtonElement>()
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const [lastBackup, setLastBackup] = useState<string | null>(readLastBackup)
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState<'db' | 'images' | null>(null)
   const [progress, setProgress] = useState('')
   const [imagesZip, setImagesZip] = useState<{ url: string; filename: string; count: number; totalBytes: number } | null>(null)
 
@@ -271,55 +274,71 @@ function DataCard() {
     a.click()
   }
 
-  const download = async () => {
+  const downloadDatabase = async () => {
     if (busy) return
-    setBusy(true)
+    menu.setOpen(false)
+    setBusy('db')
     setMsg(null)
     setProgress('Preparing database backup…')
+    const dateTag = new Date().toISOString().slice(0, 10)
+    try {
+      const jsonText = await exportJson()
+      const jsonUrl = URL.createObjectURL(new Blob([jsonText], { type: 'application/json' }))
+      triggerDownload(jsonUrl, `raut-traders-backup-${dateTag}.json`)
+      setTimeout(() => URL.revokeObjectURL(jsonUrl), 5000)
+      const nowIso = new Date().toISOString()
+      try { localStorage.setItem('rt-last-backup', nowIso) } catch { /* ignore */ }
+      setLastBackup(nowIso)
+      setMsg({ ok: true, text: 'Database backup (.json) downloaded.' })
+      toast.success('Database backup downloaded')
+    } catch (e) {
+      const text = (e as Error).message
+      setMsg({ ok: false, text })
+      toast.error(text)
+    } finally {
+      setBusy(null)
+      setProgress('')
+    }
+  }
+
+  const downloadImages = async () => {
+    if (busy) return
+    menu.setOpen(false)
+    setBusy('images')
+    setMsg(null)
+    setProgress('Downloading images…')
     if (imagesZip?.url) {
       URL.revokeObjectURL(imagesZip.url)
       setImagesZip(null)
     }
     const dateTag = new Date().toISOString().slice(0, 10)
     try {
-      // 1. Download restore-ready DB JSON backup immediately
-      const jsonText = await exportJson()
-      const jsonUrl = URL.createObjectURL(new Blob([jsonText], { type: 'application/json' }))
-      triggerDownload(jsonUrl, `raut-traders-backup-${dateTag}.json`)
-      setTimeout(() => URL.revokeObjectURL(jsonUrl), 5000)
-
-      // 2. Fetch uploaded images in safe batches and download as a ZIP archive
-      setProgress('Downloading images…')
       const { blob, count, totalBytes } = await exportImagesZip((done, total) => {
         setProgress(total > 0 ? `Downloading images… ${done} / ${total}` : 'No uploaded images to pack')
       })
-
-      const nowIso = new Date().toISOString()
-      try { localStorage.setItem('rt-last-backup', nowIso) } catch { /* ignore */ }
-      setLastBackup(nowIso)
-
       if (count > 0) {
         const zipName = `raut-traders-images-${dateTag}.zip`
         const zipUrl = URL.createObjectURL(blob)
         setImagesZip({ url: zipUrl, filename: zipName, count, totalBytes })
         triggerDownload(zipUrl, zipName)
         const mb = (totalBytes / (1024 * 1024)).toFixed(1)
-        const summary = `DB backup + ${count} images (${mb} MB ZIP) downloaded.`
+        const summary = `Image backup downloaded (${count} images, ${mb} MB ZIP).`
         setMsg({ ok: true, text: summary })
         toast.success(summary)
       } else {
-        setMsg({ ok: true, text: 'DB backup downloaded (no uploaded images stored).' })
-        toast.success('DB backup downloaded')
+        setMsg({ ok: true, text: 'No uploaded images found to back up.' })
+        toast.info('No uploaded images found')
       }
     } catch (e) {
       const text = (e as Error).message
       setMsg({ ok: false, text })
       toast.error(text)
     } finally {
-      setBusy(false)
+      setBusy(null)
       setProgress('')
     }
   }
+
   const restore = async (f?: File) => {
     if (!f) return
     const fileProblem = validateBackupFile(f)
@@ -335,7 +354,7 @@ function DataCard() {
   return (
     <Card>
       <PanelHeader icon={Download} title={ta('backupTitle')} subtitle={ta('backupSub')} />
-      <p className="mb-3 mt-0 text-[13px] text-muted">{ta('backupDesc')} Downloads both the database (.json) and all uploaded images (.zip).</p>
+      <p className="mb-3 mt-0 text-[13px] text-muted">{ta('backupDesc')} Choose Database backup (.json) or Image backups (.zip).</p>
       <p className={`mb-4 mt-0 text-[12.5px] font-semibold ${backupStale ? 'text-[#8a5a00] dark:text-[#f0c56b]' : 'text-[#1c6b3c] dark:text-[#7fd6a1]'}`}>
         {ta('lastBackupLabel')}{' '}
         {lastBackup
@@ -343,9 +362,65 @@ function DataCard() {
           : ta('backupNever')}
       </p>
       <div className="flex flex-wrap items-center gap-3">
-        <button type="button" disabled={busy} className={btnPrimary} onClick={() => void download()}>
-          {busy ? (progress || 'Preparing…') : ta('downloadBackupBtn')} <span aria-hidden className="h-4 w-px shrink-0 bg-white/40" /> <Download size={15} aria-hidden />
+        <button
+          ref={menu.anchor}
+          type="button"
+          disabled={busy !== null}
+          aria-haspopup="menu"
+          aria-expanded={menu.open}
+          className={btnPrimary}
+          onClick={() => menu.setOpen((o) => !o)}
+        >
+          {busy ? (progress || 'Preparing…') : ta('downloadBackupBtn')}
+          <span aria-hidden className="h-4 w-px shrink-0 bg-white/40" />
+          <ChevronDown size={15} aria-hidden className={`transition-transform ${menu.open ? 'rotate-180' : ''}`} />
         </button>
+        {menu.open &&
+          createPortal(
+            <div
+              ref={menu.pop}
+              role="menu"
+              aria-label={ta('downloadBackupBtn')}
+              style={{
+                position: 'fixed',
+                top: menu.pos.top,
+                bottom: menu.pos.bottom,
+                left: Math.min(menu.pos.left, Math.max(12, window.innerWidth - 280)),
+                width: 268,
+              }}
+              className="z-[300] overflow-hidden rounded-2xl border border-[#e3e3e8] bg-white p-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.16)] dark:border-[#55565d] dark:bg-[#34353a]"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => void downloadDatabase()}
+                className="flex w-full cursor-pointer items-start gap-3 rounded-xl border-0 bg-transparent px-3 py-2.5 text-left transition-colors hover:bg-brand/10"
+              >
+                <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand/10 text-brand dark:bg-brand/20">
+                  <Database size={16} aria-hidden />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-[13px] font-bold text-ink">Database backup</span>
+                  <span className="block text-[11.5px] text-muted">Orders, products, shops & settings (.json)</span>
+                </span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => void downloadImages()}
+                className="mt-0.5 flex w-full cursor-pointer items-start gap-3 rounded-xl border-0 bg-transparent px-3 py-2.5 text-left transition-colors hover:bg-brand/10"
+              >
+                <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#e3effd] text-[#17519c] dark:bg-[#1c3350] dark:text-[#8fbcf5]">
+                  <Images size={16} aria-hidden />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-[13px] font-bold text-ink">Image backups</span>
+                  <span className="block text-[11.5px] text-muted">All uploaded photos & manifest (.zip)</span>
+                </span>
+              </button>
+            </div>,
+            document.body,
+          )}
         <label className={btnSoft}>
           {ta('restoreFromFileBtn')} <span aria-hidden className="h-4 w-px shrink-0 bg-current opacity-30" /> <Upload size={15} aria-hidden />
           <input type="file" accept="application/json,.json" className="sr-only" onChange={(e) => { void restore(e.target.files?.[0]); e.target.value = '' }} />
