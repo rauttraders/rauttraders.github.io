@@ -1,0 +1,35 @@
+name: Daily DB Backup Email
+
+on:
+  schedule:
+    # 15:30 UTC = 9:00 PM IST every day
+    - cron: '30 15 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backup-and-email:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            scripts
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Export DB backup and send email
+        env:
+          BACKUP_API_URL: ${{ secrets.BACKUP_API_URL }}
+          BACKUP_API_TOKEN: ${{ secrets.BACKUP_API_TOKEN }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          BACKUP_TO_EMAILS: ${{ secrets.BACKUP_TO_EMAILS }}
+        run: python3 scripts/send-daily-backup.py

@@ -3,10 +3,14 @@ const enc = new TextEncoder()
 
 const toB64 = (b: ArrayBuffer | Uint8Array): string => {
   const bytes = b instanceof Uint8Array ? b : new Uint8Array(b)
+  const CHUNK = 0x8000
   let s = ''
-  for (const x of bytes) s += String.fromCharCode(x)
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    s += String.fromCharCode(...bytes.subarray(i, i + CHUNK))
+  }
   return btoa(s)
 }
+export const bytesToBase64 = toB64
 const fromB64 = (s: string): Uint8Array => Uint8Array.from(atob(s), (c) => c.charCodeAt(0))
 const toHex = (b: ArrayBuffer | Uint8Array): string => [...(b instanceof Uint8Array ? b : new Uint8Array(b))].map((x) => x.toString(16).padStart(2, '0')).join('')
 
@@ -44,6 +48,11 @@ function equal(a: Uint8Array, b: Uint8Array): boolean {
   let diff = 0
   for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i]
   return diff === 0
+}
+
+/** Constant-time string equality check for secret tokens. */
+export function timingSafeEqual(a: string, b: string): boolean {
+  return equal(enc.encode(a), enc.encode(b))
 }
 
 /** "pbkdf2p$sha256$<iterations>$<salt b64>$<hash b64>" — the iteration count travels with the hash so it can be raised later. */

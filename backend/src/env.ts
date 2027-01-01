@@ -18,6 +18,8 @@ export interface Env {
   PASSWORD_PEPPER?: string
   /** PBKDF2 iterations. Default 5 000 (fits the free plan's CPU limit); up to 100 000 on a paid plan. */
   PBKDF2_ITERATIONS?: string
+  /** Optional read-only bearer token (24+ random chars) for automated daily backups via GET /api/backup/export. */
+  BACKUP_API_TOKEN?: string
 }
 
 export interface AdminRow {
