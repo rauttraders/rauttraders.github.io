@@ -20,6 +20,8 @@ export interface Env {
   PBKDF2_ITERATIONS?: string
   /** Optional read-only bearer token (24+ random chars) for automated daily backups via GET /api/backup/export. */
   BACKUP_API_TOKEN?: string
+  /** Optional GitHub PAT (Actions: write only) so Admin → Lab test can trigger the daily-backup.yml email workflow. */
+  GITHUB_DISPATCH_TOKEN?: string
 }
 
 export interface AdminRow {

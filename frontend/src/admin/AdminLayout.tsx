@@ -1,4 +1,4 @@
-import { BadgeCheck, ChevronDown, ExternalLink, GalleryHorizontal, Inbox, Languages, MessageSquareText, ShieldAlert, ShoppingCart, Store, UserCog, LayoutDashboard, LogOut, Menu, Moon, Package, Palette, ReceiptText, Settings, Sun, Tags, X, type LucideIcon } from 'lucide-react'
+import { BadgeCheck, ChevronDown, ExternalLink, FlaskConical, GalleryHorizontal, Inbox, Languages, MessageSquareText, ShieldAlert, ShoppingCart, Store, UserCog, LayoutDashboard, LogOut, Menu, Moon, Package, Palette, ReceiptText, Settings, Sun, Tags, X, type LucideIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, NavLink, Navigate, Outlet, useLocation } from 'react-router-dom'
@@ -40,7 +40,7 @@ const GROUPS: { key: AdminTranslationKey; items: Item[] }[] = [
   { key: 'groupSales', items: [{ to: '/admin/create-order', key: 'navCreateOrder', Icon: ShoppingCart }, { to: '/admin/orders', key: 'navOrders', Icon: ReceiptText }, { to: '/admin/shops', key: 'navShops', Icon: Store }] },
   { key: 'groupCatalog', items: [{ to: '/admin/products', key: 'navProducts', Icon: Package }, { to: '/admin/categories', key: 'navCategories', Icon: Tags }, { to: '/admin/brands', key: 'navBrands', Icon: BadgeCheck }] },
   { key: 'groupWebsite', items: [{ to: '/admin/slider', key: 'navSlider', Icon: GalleryHorizontal }, { to: '/admin/whatsapp', key: 'navWhatsapp', Icon: MessageSquareText }, { to: '/admin/settings', key: 'navSettings', Icon: Settings }] },
-  { key: 'groupAccount', items: [{ to: '/admin/account', key: 'navAccount', Icon: UserCog }] },
+  { key: 'groupAccount', items: [{ to: '/admin/lab', key: 'navLabTest', Icon: FlaskConical }, { to: '/admin/account', key: 'navAccount', Icon: UserCog }] },
 ]
 const ALL = GROUPS.flatMap((g) => g.items)
 

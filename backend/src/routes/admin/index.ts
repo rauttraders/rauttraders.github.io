@@ -362,6 +362,45 @@ adminRoutes.delete('/orders/:id', async (c) => {
   return c.json({ ok: true })
 })
 
+// ───────────── lab test (admin-only diagnostics) ─────────────
+const BACKUP_WORKFLOW_REPO = 'rauttraders/rauttraders.github.io'
+const BACKUP_WORKFLOW_FILE = 'daily-backup.yml'
+const BACKUP_WORKFLOW_URL = `https://github.com/${BACKUP_WORKFLOW_REPO}/actions/workflows/${BACKUP_WORKFLOW_FILE}`
+
+// Triggers the exact daily backup email GitHub Actions workflow so admin can test email delivery anytime.
+adminRoutes.post('/lab/backup-email', async (c) => {
+  const token = (c.env.GITHUB_DISPATCH_TOKEN ?? '').trim()
+  if (!token) {
+    return c.json(
+      {
+        error: 'One-click test is not configured yet. Set the GITHUB_DISPATCH_TOKEN secret in Cloudflare (Actions: Read and write) or click Run workflow on GitHub.',
+        workflowUrl: BACKUP_WORKFLOW_URL,
+      },
+      503,
+    )
+  }
+  const ghRes = await fetch(
+    `https://api.github.com/repos/${BACKUP_WORKFLOW_REPO}/actions/workflows/${BACKUP_WORKFLOW_FILE}/dispatches`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/vnd.github+json',
+        'Content-Type': 'application/json',
+        'User-Agent': 'raut-traders-admin-lab/1.0',
+        'X-GitHub-Api-Version': '2022-11-28',
+      },
+      body: JSON.stringify({ ref: 'main' }),
+    },
+  )
+  if (!ghRes.ok) {
+    await audit(c.env.DB, c.get('admin').username, 'lab.backup_email.fail', `HTTP ${ghRes.status}`)
+    throw new HttpError(502, `GitHub could not start the backup workflow (HTTP ${ghRes.status}). Check GITHUB_DISPATCH_TOKEN permissions.`)
+  }
+  await audit(c.env.DB, c.get('admin').username, 'lab.backup_email', 'triggered daily-backup.yml')
+  return c.json({ ok: true, workflowUrl: BACKUP_WORKFLOW_URL })
+})
+
 // ───────────── backup / restore ─────────────
 adminRoutes.get('/backup', async (c) => {
   const payload = await buildBackupPayload(c.env.DB)

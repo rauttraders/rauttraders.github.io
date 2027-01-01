@@ -685,4 +685,9 @@ section('Automated backup export guard & paginated image backup API')
 
   const pastEnd = await bkOwner.get(`/api/admin/backup/images?offset=${page1.data.total + 10}&limit=25`)
   check('image backup past-end offset returns empty array with hasMore=false', pastEnd.status === 200 && pastEnd.data.images.length === 0 && pastEnd.data.hasMore === false)
+
+  // Lab test backup email trigger requires admin auth and fails closed with 503 when GITHUB_DISPATCH_TOKEN is unset.
+  check('POST /api/admin/lab/backup-email requires admin (401)', (await bkAnon.post('/api/admin/lab/backup-email', {})).status === 401)
+  const labNoCfg = await bkOwner.post('/api/admin/lab/backup-email', {})
+  check('POST /api/admin/lab/backup-email returns 503 + workflowUrl when unconfigured', labNoCfg.status === 503 && typeof labNoCfg.data.workflowUrl === 'string', JSON.stringify(labNoCfg.data))
 }
